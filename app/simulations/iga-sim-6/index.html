@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Phase 6 | 3D ECSW Hyper-reduction Lab</title>
+    <link rel="stylesheet" href="../../../index.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --primary: #8b5cf6;
+            --primary-dark: #7c3aed;
+            --accent: #f59e0b;
+            --cyan: #06b6d4;
+            --emerald: #10b981;
+            --bg: #090d1a;
+            --card: rgba(17, 24, 39, 0.75);
+            --border: rgba(139, 92, 246, 0.25);
+            --glass: blur(16px);
+        }
+
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            background-color: var(--bg);
+            color: #f1f5f9;
+            font-family: 'Outfit', sans-serif;
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+        }
+
+        /* Top Header Glass Banner */
+        #header-banner {
+            position: absolute;
+            top: 20px;
+            left: 380px;
+            right: 20px;
+            height: 80px;
+            padding: 16px 28px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            z-index: 100;
+        }
+
+        .header-title h1 {
+            font-size: 1.3rem;
+            font-weight: 800;
+            background: linear-gradient(135deg, #fff 0%, #a78bfa 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            letter-spacing: -0.01em;
+        }
+
+        .header-title p {
+            font-size: 0.75rem;
+            color: #94a3b8;
+            margin-top: 2px;
+        }
+
+        /* Glass Panels */
+        .glass-panel {
+            background: var(--card);
+            backdrop-filter: var(--glass);
+            -webkit-backdrop-filter: var(--glass);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
+            z-index: 10;
+        }
+
+        /* Sidebar Control Panel */
+        #control-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            width: 340px;
+            bottom: 20px;
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+        }
+
+        .back-link {
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            color: #94a3b8;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            text-decoration: none;
+            margin-bottom: 16px;
+            transition: color 0.2s;
+            font-weight: 700;
+        }
+        .back-link:hover { color: var(--primary); }
+
+        .phase-badge {
+            display: inline-block;
+            padding: 4px 10px;
+            background: rgba(139, 92, 246, 0.15);
+            color: #a78bfa;
+            border-radius: 6px;
+            font-size: 0.6rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            border: 1px solid rgba(139, 92, 246, 0.3);
+        }
+
+        /* Controls styling */
+        .section-label {
+            display: block;
+            font-size: 0.65rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            color: var(--primary);
+            margin: 20px 0 12px;
+            border-bottom: 1px solid rgba(139, 92, 246, 0.15);
+            padding-bottom: 6px;
+        }
+
+        .control-item {
+            margin-bottom: 14px;
+        }
+
+        .label-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 6px;
+        }
+
+        .label-row label {
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: #94a3b8;
+        }
+
+        .value-display {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: #c084fc;
+        }
+
+        input[type="range"] {
+            width: 100%;
+            height: 4px;
+            background: rgba(255, 255, 255, 0.08);
+            border-radius: 2px;
+            appearance: none;
+            cursor: pointer;
+            outline: none;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            background: var(--primary);
+            border-radius: 50%;
+            border: 2px solid #fff;
+            box-shadow: 0 0 8px rgba(139, 92, 246, 0.5);
+            transition: transform 0.1s;
+        }
+
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+
+        /* Custom Toggle Switch */
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 32px;
+            height: 18px;
+        }
+
+        .switch input { opacity: 0; width: 0; height: 0; }
+
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            inset: 0;
+            background-color: rgba(255, 255, 255, 0.1);
+            border-radius: 34px;
+            transition: .3s;
+        }
+
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 12px;
+            width: 12px;
+            left: 3px;
+            bottom: 3px;
+            background-color: #fff;
+            border-radius: 50%;
+            transition: .3s;
+        }
+
+        input:checked + .slider { background-color: var(--primary); }
+        input:checked + .slider:before { transform: translateX(14px); }
+
+        select {
+            width: 100%;
+            padding: 8px 12px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            color: #fff;
+            font-family: 'Outfit', sans-serif;
+            font-size: 0.75rem;
+            outline: none;
+            cursor: pointer;
+        }
+
+        select option {
+            background-color: #0b0f19;
+            color: #fff;
+        }
+
+        /* Buttons styling */
+        .btn-group {
+            display: flex;
+            gap: 8px;
+            margin-top: 14px;
+        }
+
+        .btn-action {
+            flex: 1;
+            padding: 10px;
+            border-radius: 10px;
+            border: none;
+            font-weight: 700;
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            transition: all 0.2s;
+        }
+
+        #btn-play {
+            background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+            color: white;
+            box-shadow: 0 10px 20px -5px rgba(124, 58, 237, 0.3);
+        }
+
+        #btn-play:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 12px 22px -5px rgba(124, 58, 237, 0.4);
+        }
+
+        #btn-reset {
+            background: rgba(255, 255, 255, 0.06);
+            color: #f1f5f9;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        #btn-reset:hover {
+            background: rgba(255, 255, 255, 0.12);
+        }
+
+        /* Viewport Container */
+        #viewport-container {
+            position: absolute;
+            top: 120px;
+            left: 380px;
+            right: 20px;
+            bottom: 240px;
+            overflow: hidden;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 20px;
+            box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.4);
+        }
+
+        .viewport-canvas {
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Viewport Header Badge */
+        .viewport-header {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            right: 15px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 50;
+            pointer-events: none;
+        }
+
+        .viewport-lbl {
+            font-size: 0.7rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            padding: 6px 12px;
+            border-radius: 8px;
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+            background: rgba(139, 92, 246, 0.15);
+            color: #c084fc;
+            border: 1px solid rgba(139, 92, 246, 0.3);
+        }
+
+        /* Colorbar Legend overlay */
+        .colorbar-box {
+            position: absolute;
+            bottom: 15px;
+            right: 15px;
+            padding: 10px 14px;
+            background: rgba(10, 15, 30, 0.85);
+            backdrop-filter: blur(8px);
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            z-index: 50;
+            pointer-events: none;
+            width: 180px;
+        }
+
+        .colorbar-title {
+            font-size: 0.55rem;
+            font-weight: 700;
+            color: #94a3b8;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .colorbar-gradient {
+            height: 10px;
+            width: 100%;
+            border-radius: 4px;
+            background: linear-gradient(to right, #00b4d8 0%, #8b5cf6 50%, #f97316 100%);
+        }
+
+        .colorbar-labels {
+            display: flex;
+            justify-content: space-between;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.6rem;
+            color: #f1f5f9;
+        }
+
+        /* Performance & Metrics Glass Board */
+        #metrics-panel {
+            position: absolute;
+            bottom: 20px;
+            left: 380px;
+            right: 20px;
+            height: 200px;
+            padding: 20px;
+            display: flex;
+            gap: 20px;
+        }
+
+        .metrics-grid {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 12px;
+            flex: 1;
+        }
+
+        .metric-card {
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid rgba(255, 255, 255, 0.04);
+            border-radius: 12px;
+            padding: 10px 14px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }
+
+        .metric-lbl {
+            font-size: 0.6rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #94a3b8;
+            font-weight: 700;
+        }
+
+        .metric-val {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 1.1rem;
+            font-weight: 800;
+            color: #fff;
+            margin-top: 4px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Header Glass Banner -->
+    <div id="header-banner" class="glass-panel">
+        <div class="header-title">
+            <h1>Phase 6: 3D ECSW Hyper-reduction Lab</h1>
+            <p>3D Trivariate Isogeometric Analysis (IGA) & Energy-Conserving Sampling and Weighting</p>
+        </div>
+        <div style="display: flex; gap: 12px; align-items: center;">
+            <span class="phase-badge">Phase 6 Lab</span>
+            <a href="../../playground.html" class="btn-action" style="background: rgba(255,255,255,0.05); color: #fff; border: 1px solid rgba(255,255,255,0.1); text-decoration: none;">
+                <i class="fa-solid fa-flask"></i> Playground
+            </a>
+        </div>
+    </div>
+
+    <!-- Sidebar Control Panel -->
+    <div id="control-panel" class="glass-panel">
+        <a href="../../index.html" class="back-link">
+            <i class="fa-solid fa-arrow-left"></i> Main Portal Hub
+        </a>
+
+        <!-- 3D Solid Geometry Controls -->
+        <span class="section-label">3D Geometry & Mesh</span>
+        
+        <div class="control-item">
+            <div class="label-row">
+                <label for="select-geometry">3D Domain</label>
+            </div>
+            <select id="select-geometry">
+                <option value="cantilever">3D Cantilever Solid Beam</option>
+                <option value="arch">3D Curved Arch Solid</option>
+                <option value="cylinder">3D Hollow Thick Cylinder</option>
+            </select>
+        </div>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label for="select-refinement-preset">Refinement Preset</label>
+            </div>
+            <select id="select-refinement-preset">
+                <option value="custom">Custom Sliders</option>
+                <option value="coarse">Level 1: Coarse (6x3x3 = 54 elements)</option>
+                <option value="medium" selected>Level 2: Medium (10x5x5 = 250 elements)</option>
+                <option value="fine">Level 3: Fine (16x8x8 = 1,024 elements)</option>
+                <option value="ultra">Level 4: Ultra (20x10x10 = 2,000 elements)</option>
+            </select>
+        </div>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label for="slider-nu">Subdivisions N_u (Length)</label>
+                <span id="val-nu" class="value-display">10</span>
+            </div>
+            <input type="range" id="slider-nu" min="4" max="24" value="10">
+        </div>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label for="slider-nv">Subdivisions N_v (Height)</label>
+                <span id="val-nv" class="value-display">5</span>
+            </div>
+            <input type="range" id="slider-nv" min="2" max="14" value="5">
+        </div>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label for="slider-nw">Subdivisions N_w (Depth)</label>
+                <span id="val-nw" class="value-display">5</span>
+            </div>
+            <input type="range" id="slider-nw" min="2" max="14" value="5">
+        </div>
+
+        <!-- Hyper-Reduction Parameters -->
+        <span class="section-label">3D ECSW Parameters</span>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label for="slider-pod-modes">POD Basis Modes (k)</label>
+                <span id="val-pod-modes" class="value-display">4</span>
+            </div>
+            <input type="range" id="slider-pod-modes" min="1" max="10" value="4">
+        </div>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label for="slider-ecsw-tol">ECSW OMP Tolerance</label>
+                <span id="val-ecsw-tol" class="value-display">1e-3</span>
+            </div>
+            <input type="range" id="slider-ecsw-tol" min="1" max="5" value="3">
+        </div>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label for="select-solver-mode">Solver Execution</label>
+            </div>
+            <select id="select-solver-mode">
+                <option value="fom">Full Order Model (FOM)</option>
+                <option value="rom">POD Galerkin (ROM)</option>
+                <option value="hyper_ecsw" selected>ECSW Hyper-ROM</option>
+            </select>
+        </div>
+
+        <!-- 3D Visualization Controls -->
+        <span class="section-label">3D View & Slicing</span>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label for="slider-slice-x">X-Clipping Plane</label>
+                <span id="val-slice-x" class="value-display">100%</span>
+            </div>
+            <input type="range" id="slider-slice-x" min="0" max="100" value="100">
+        </div>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label>Wireframe Mesh</label>
+                <label class="switch">
+                    <input type="checkbox" id="chk-wireframe" checked>
+                    <span class="slider"></span>
+                </label>
+            </div>
+        </div>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label>Highlight ECSW Elements</label>
+                <label class="switch">
+                    <input type="checkbox" id="chk-ecsw-highlight" checked>
+                    <span class="slider"></span>
+                </label>
+            </div>
+        </div>
+
+        <div class="btn-group">
+            <button id="btn-play" class="btn-action">
+                <i class="fa-solid fa-play"></i> Solve 3D
+            </button>
+            <button id="btn-reset" class="btn-action">
+                <i class="fa-solid fa-rotate-right"></i> Reset View
+            </button>
+        </div>
+    </div>
+
+    <!-- 3D Viewport Box -->
+    <div id="viewport-container" class="glass-panel">
+        <div class="viewport-header">
+            <span class="viewport-lbl"><i class="fa-solid fa-cube"></i> 3D Solid IGA Viewport</span>
+        </div>
+        <div id="canvas-3d" class="viewport-canvas"></div>
+
+        <!-- Stress Colorbar Legend -->
+        <div class="colorbar-box">
+            <span class="colorbar-title">Von Mises Stress (MPa)</span>
+            <div class="colorbar-gradient"></div>
+            <div class="colorbar-labels">
+                <span>0.0</span>
+                <span id="lbl-max-stress">150.0</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Performance & Metrics Glass Panel -->
+    <div id="metrics-panel" class="glass-panel">
+        <div class="metrics-grid">
+            <div class="metric-card">
+                <span class="metric-lbl">Full Model DOFs</span>
+                <span id="metric-dofs" class="metric-val">3,456</span>
+            </div>
+            <div class="metric-card">
+                <span class="metric-lbl">ECSW Active 3D Elements</span>
+                <span id="metric-ecsw-elements" class="metric-val">12 / 128 (9.3%)</span>
+            </div>
+            <div class="metric-card">
+                <span class="metric-lbl">Assembly & Solve Time</span>
+                <span id="metric-solve-time" class="metric-val">4.2 ms</span>
+            </div>
+            <div class="metric-card">
+                <span class="metric-lbl">Online Speedup</span>
+                <span id="metric-speedup" class="metric-val" style="color: #34d399;">24.5x</span>
+            </div>
+            <div class="metric-card">
+                <span class="metric-lbl">Render FPS</span>
+                <span id="metric-fps" class="metric-val" style="color: #06b6d4;">60 FPS</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- External Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <!-- Phase 6 3D Core Engine & UI -->
+    <script src="src/core/geometry-factory-3d.js"></script>
+    <script src="src/core/solver-3d.js"></script>
+    <script src="src/ui/visuals-3d.js"></script>
+    <script src="src/ui/ui-manager-3d.js"></script>
+</body>
+</html>

@@ -290,6 +290,9 @@
             <button class="filter-btn" onclick="filterPhases('5', this)" style="border-color: rgba(139, 92, 246, 0.4); background: rgba(139, 92, 246, 0.05);">
               <i class="fa-solid fa-compass-drafting" style="color: #8b5cf6;"></i> <span style="color: #8b5cf6;">Phase 5: Geometric Digital Twin</span>
             </button>
+            <button class="filter-btn" onclick="filterPhases('6', this)" style="border-color: rgba(6, 182, 212, 0.4); background: rgba(6, 182, 212, 0.05);">
+              <i class="fa-solid fa-cube" style="color: #06b6d4;"></i> <span style="color: #06b6d4;">Phase 6: 3D ECSW Hyper-reduction</span>
+            </button>
           </div>
 
         <!-- Phase 1: 1D Foundation -->
@@ -927,6 +930,40 @@
             <div class="app-actions">
               <a href="simulations/iga-sim-5.3b/index.html" class="btn btn-primary btn-center" style="width: 100%; background: #8b5cf6; box-shadow: 0 0 15px rgba(139, 92, 246, 0.3);">Launch Nonlinear ROM <i class="fa-solid fa-bolt" style="margin-left: 8px;"></i></a>
               <a href="../theory/theory-5.3b.html" class="btn btn-outline btn-center" style="width: 100%;">ROM Theory <i class="fa-solid fa-book-open" style="margin-left: 8px;"></i></a>
+            </div>
+          </div>
+        </div>
+
+        <hr data-phase="6" class="grid-separator" style="border-top: 1px solid rgba(6, 182, 212, 0.2);">
+
+        <h3 data-phase="6" class="phase-section-title" style="color: #06b6d4;">
+            <i class="fa-solid fa-cube"></i> Phase 6: 3D Isogeometric Analysis & Hyper-reduction
+        </h3>
+
+        <div class="grid">
+          <!-- Phase 6.0: 3D ECSW Hyper-reduction Lab -->
+          <div class="card reveal reveal-up" data-phase="6">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 15px;">
+                <i class="fa-solid fa-cube" style="font-size: 2rem; color: #06b6d4;"></i>
+                <span class="badge" style="font-size: 0.7rem; background: rgba(6, 182, 212, 0.1); color: #06b6d4; border: 1px solid rgba(6, 182, 212, 0.2);">PHASE 6.0</span>
+            </div>
+            <h3>3D ECSW Hyper-reduction Lab</h3>
+            <p>Full 3D Isogeometric solid continuum hyper-reduction with Energy-Conserving Sampling & Weighting (ECSW). Real-time 3D displacement & stress fields.</p>
+            <div class="app-actions">
+              <a href="simulations/iga-sim-6/index.html" class="btn btn-primary btn-center" style="width: 100%; background: #06b6d4; box-shadow: 0 0 15px rgba(6, 182, 212, 0.3);">Launch 3D ECSW Lab <i class="fa-solid fa-cube" style="margin-left: 8px;"></i></a>
+            </div>
+          </div>
+
+          <!-- Phase 6a: 3D Reference-Mapped ECSW Lab -->
+          <div class="card reveal reveal-up" data-phase="6">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 15px;">
+                <i class="fa-solid fa-cubes" style="font-size: 2rem; color: #8b5cf6;"></i>
+                <span class="badge" style="font-size: 0.7rem; background: rgba(139, 92, 246, 0.1); color: #8b5cf6; border: 1px solid rgba(139, 92, 246, 0.2);">PHASE 6a</span>
+            </div>
+            <h3>3D Reference-Mapped ECSW Lab</h3>
+            <p>3D Shape-Parametric Hyper-reduction via Coordinate Pullback Mappings. Evaluates non-linear 3D solid continuum response on fixed reference grids.</p>
+            <div class="app-actions">
+              <a href="simulations/iga-sim-6a/index.html" class="btn btn-primary btn-center" style="width: 100%; background: #8b5cf6; box-shadow: 0 0 15px rgba(139, 92, 246, 0.3);">Launch 3D Mapped Lab <i class="fa-solid fa-cubes" style="margin-left: 8px;"></i></a>
             </div>
           </div>
         </div>

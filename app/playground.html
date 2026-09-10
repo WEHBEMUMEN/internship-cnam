@@ -316,6 +316,14 @@
         <button class="sim-tab" onclick="loadSimulation('5.3a')" id="tab-5.3a" title="Phase 5.3a: ROM (Reduced Order Model) & Refinement">
           <span class="badge-code">5.3a</span> ROM
         </button>
+
+        <span class="sim-group-label">3D IGA</span>
+        <button class="sim-tab" onclick="loadSimulation('6.0')" id="tab-6.0" title="Phase 6.0: 3D ECSW Hyper-reduction Lab">
+          <span class="badge-code">6.0</span> 3D ECSW
+        </button>
+        <button class="sim-tab" onclick="loadSimulation('6a')" id="tab-6a" title="Phase 6a: 3D Reference-Mapped ECSW Lab">
+          <span class="badge-code">6a</span> 3D Mapped
+        </button>
       </div>
     </div>
 
@@ -399,6 +407,18 @@
         desc: 'Reduced order modelling, adaptive refinement comparison, and stress concentration $K_t \\approx 3.0$ evaluation.',
         url: 'simulations/iga-sim-5.3a/index.html',
         theory: '../theory/theory-5.3a.html'
+      },
+      '6.0': {
+        title: 'Phase 6.0 — 3D ECSW Hyper-reduction Lab',
+        desc: 'Full 3D Isogeometric solid continuum hyper-reduction with Energy-Conserving Sampling & Weighting (ECSW).',
+        url: 'simulations/iga-sim-6/index.html',
+        theory: 'simulations/iga-sim-6/index.html'
+      },
+      '6a': {
+        title: 'Phase 6a — 3D Reference-Mapped ECSW Lab',
+        desc: '3D Shape-Parametric Hyper-reduction via Coordinate Pullback Mappings for solid continuum mechanics.',
+        url: 'simulations/iga-sim-6a/index.html',
+        theory: 'simulations/iga-sim-6a/index.html'
       }
     };
 
