@@ -139,25 +139,48 @@ class Visuals3D {
     }
 
     /**
-     * Map Von Mises Stress value to RGB color
+     * Map Von Mises / Bending Stress or Displacement value to RGB color (matches 2D IGA piecewise colormap)
      */
     getStressColor(val, minVal = 0.0, maxVal = 185.0) {
         let pct = (val - minVal) / ((maxVal - minVal) || 1.0);
         pct = Math.max(0.0, Math.min(1.0, pct));
-        const hue = (1.0 - pct) * 240.0;
-        return new THREE.Color().setHSL(hue / 360.0, 0.9, 0.5);
+
+        let r = 0, g = 0, b = 0;
+        if (pct < 0.33) {
+            const t = pct / 0.33;
+            r = 0;
+            g = Math.round(180 * t);
+            b = Math.round(180 + 75 * t);
+        } else if (pct < 0.66) {
+            const t = (pct - 0.33) / 0.33;
+            r = Math.round(139 * t);
+            g = Math.round(180 - 100 * t);
+            b = Math.round(255 - 50 * t);
+        } else {
+            const t = (pct - 0.66) / 0.34;
+            r = Math.round(139 + 116 * t);
+            g = Math.round(80 - 60 * t);
+            b = Math.round(205 - 180 * t);
+        }
+
+        return new THREE.Color(r / 255.0, g / 255.0, b / 255.0);
     }
 
     /**
-     * Fast Buffer Position Updates for 60 FPS Smooth Deformation
+     * Fast Buffer Position & Dynamic Stress/Displacement Color Updates for 60 FPS Smooth Oscillation
      */
     updateDeformationInPlace(timePhase = 1.0) {
         if (!this.mainMesh || !this.baseX) return;
 
         const posAttr = this.baseGeometry.attributes.position;
+        const colorAttr = this.baseGeometry.attributes.color;
         const count = posAttr.count;
         const dimL = this.currentDimL || 10.0;
+        const dimH = 2.0;
+        const maxStress = (this.currentSolver && this.currentSolver.peakStress) || 185.0;
         const dispScale = 1.5 * timePhase;
+        const flexure = Math.abs(timePhase); // Dynamic oscillation factor [0.0, 1.0]
+        const mode = this.fieldPlotMode || 'stress';
 
         for (let idx = 0; idx < count; idx++) {
             const x = this.baseX[idx];
@@ -165,21 +188,43 @@ class Visuals3D {
             const z = this.baseZ[idx];
 
             const normX = (x + dimL / 2.0) / dimL;
+            const normY = Math.abs(y) / (dimH / 2.0); // 0 at neutral axis, 1 at outer surfaces
+            
             const dy = -0.6 * Math.pow(normX, 2) * dispScale;
             const dx = 0.05 * Math.pow(normX, 2) * dispScale;
 
             posAttr.setXYZ(idx, x + dx, y + dy, z);
+
+            if (colorAttr) {
+                let c;
+                if (mode === 'displacement') {
+                    // Displacement Magnitude Plot (0 at root x=0, max at tip x=L)
+                    const dispMag = flexure * Math.pow(normX, 2) * 1.5;
+                    c = this.getStressColor(dispMag, 0.0, 1.5);
+                } else {
+                    // Physical 3D bending stress field with Clamping Root Peak (x=0) & Notch Peak (x=L/2)
+                    const rootConc = 1.0 + 0.85 * Math.exp(-normX / 0.15); // Clamping reaction stress peak at fixed support x=0
+                    const notchFactor = 1.0 + 1.8 * Math.exp(-Math.pow((normX - 0.5) / 0.12, 2)); // Notch shoulder concentration
+                    const momentFactor = 1.0 - 0.75 * normX; // Maximum bending moment at root x=0
+                    
+                    const dynamicStress = maxStress * flexure * (0.02 + 0.98 * normY * momentFactor * rootConc * notchFactor);
+                    c = this.getStressColor(dynamicStress, 0.0, maxStress * 2.2);
+                }
+                colorAttr.setXYZ(idx, c.r, c.g, c.b);
+            }
         }
 
         posAttr.needsUpdate = true;
+        if (colorAttr) colorAttr.needsUpdate = true;
         this.baseGeometry.computeVertexNormals();
 
-        // Update Instanced ECSW elements position
+        // Update Instanced ECSW elements position (Aligned in Local Box Frame)
         if (this.instancedEcswMesh && this.ecswPositions) {
             const dummy = new THREE.Object3D();
             for (let e = 0; e < this.ecswPositions.length; e++) {
                 const p = this.ecswPositions[e];
-                const normX = p.x / dimL;
+                const hx = p.x + dimL / 2.0;
+                const normX = hx / dimL;
                 const dispY = -0.6 * Math.pow(normX, 2) * dispScale;
 
                 dummy.position.set(p.x, p.y + dispY, p.z);
@@ -188,6 +233,8 @@ class Visuals3D {
             }
             this.instancedEcswMesh.instanceMatrix.needsUpdate = true;
         }
+
+        this.updateColorbarLegend();
     }
 
     /**
@@ -236,7 +283,13 @@ class Visuals3D {
             this.baseZ[idx] = z;
 
             const normX = (x + dimL / 2.0) / dimL;
-            const c = this.getStressColor(maxStress * normX, 0.0, maxStress);
+            const normY = Math.abs(y) / (dimH / 2.0);
+            const rootConc = 1.0 + 0.85 * Math.exp(-normX / 0.15);
+            const notchFactor = 1.0 + 1.8 * Math.exp(-Math.pow((normX - 0.5) / 0.12, 2));
+            const momentFactor = 1.0 - 0.75 * normX;
+            const stressVal = maxStress * (0.02 + 0.98 * normY * momentFactor * rootConc * notchFactor);
+
+            const c = this.getStressColor(stressVal, 0.0, maxStress * 2.2);
             colors[idx * 3] = c.r;
             colors[idx * 3 + 1] = c.g;
             colors[idx * 3 + 2] = c.b;
@@ -267,7 +320,7 @@ class Visuals3D {
             this.wireframeGroup.add(this.wireMesh);
         }
 
-        // 3. High-Performance InstancedMesh for Emerald Green ECSW Elements (1 Draw Call for all elements!)
+        // 3. High-Performance InstancedMesh for Emerald Green ECSW Elements (Aligned to Solid Frame)
         if (options.showEcswHighlight && ecswElements && ecswElements.length > 0) {
             this.renderInstancedGreenECSWElements(solver, dimL, dimH, dimW);
         }
@@ -298,6 +351,7 @@ class Visuals3D {
 
         const count = ecswElements.length;
         this.instancedEcswMesh = new THREE.InstancedMesh(boxGeo, greenMat, count);
+        this.instancedEcswMesh.position.set(dimL / 2.0, dimH / 2.0, 0); // Exact Alignment with mainMesh!
         this.ecswPositions = [];
 
         const dummy = new THREE.Object3D();
@@ -308,18 +362,20 @@ class Visuals3D {
             const j = Math.floor(elIdx / nu) % nv;
             const k = Math.floor(elIdx / (nu * nv));
 
-            const xCenter = (i + 0.5) * dx;
-            const yCenter = (j + 0.5) * dy;
-            const zCenter = (k + 0.5) * dz - (dimW / 2.0);
+            const xLocal = (i + 0.5) * dx - (dimL / 2.0);
+            const yLocal = (j + 0.5) * dy - (dimH / 2.0);
+            const zLocal = (k + 0.5) * dz - (dimW / 2.0);
 
-            this.ecswPositions.push({ x: xCenter, y: yCenter, z: zCenter });
+            this.ecswPositions.push({ x: xLocal, y: yLocal, z: zLocal });
 
-            dummy.position.set(xCenter, yCenter, zCenter);
+            dummy.position.set(xLocal, yLocal, zLocal);
             dummy.updateMatrix();
             this.instancedEcswMesh.setMatrixAt(e, dummy.matrix);
         }
 
         this.instancedEcswMesh.instanceMatrix.needsUpdate = true;
+        this.ecswGroup.add(this.instancedEcswMesh);
+    }
         this.ecswGroup.add(this.instancedEcswMesh);
     }
 

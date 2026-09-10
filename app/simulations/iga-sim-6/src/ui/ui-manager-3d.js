@@ -126,6 +126,16 @@ class UIManager3D {
             }
         });
 
+        // Field Plot Select (Stress vs Displacement)
+        document.getElementById('select-field-plot')?.addEventListener('change', (e) => {
+            console.log(`[Phase 6 UI Event] Field Plot changed to ${e.target.value}`);
+            if (this.visuals) {
+                this.visuals.fieldPlotMode = e.target.value;
+                this.visuals.updateDeformationInPlace(1.0);
+                this.visuals.updateColorbarLegend();
+            }
+        });
+
         // X-Slice Slider
         const sliceSlider = document.getElementById('slider-slice-x');
         const sliceVal = document.getElementById('val-slice-x');

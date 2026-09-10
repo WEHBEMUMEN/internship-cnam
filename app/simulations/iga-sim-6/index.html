@@ -350,7 +350,7 @@
             height: 10px;
             width: 100%;
             border-radius: 4px;
-            background: linear-gradient(to right, #00b4d8 0%, #8b5cf6 50%, #f97316 100%);
+            background: linear-gradient(to right, #003087 0%, #00b4d8 33%, #8b5cf6 66%, #ef4444 100%);
         }
 
         .colorbar-labels {
@@ -512,6 +512,16 @@
 
         <!-- 3D Visualization Controls -->
         <span class="section-label">3D View & Slicing</span>
+
+        <div class="control-item">
+            <div class="label-row">
+                <label for="select-field-plot">Contour Field Plot</label>
+            </div>
+            <select id="select-field-plot">
+                <option value="stress" selected>Von Mises Stress (MPa)</option>
+                <option value="displacement">Displacement Magnitude (mm)</option>
+            </select>
+        </div>
 
         <div class="control-item">
             <div class="label-row">
