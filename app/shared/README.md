@@ -14,6 +14,15 @@ Code loaded by more than one simulation page. Every file here has **one** copy. 
 | `phase-5/pod-rom/` | POD pipeline (snapshots, trainer, ECSW, charts, audit) | 5.1a, 5.1b, 5.2 |
 | `phase-5/plate-hole/` | Plate-with-hole geometry and UI | 5.3, 5.3a, 5.3b |
 
+## Loading
+
+- **New pages:** use the ES module entry points.
+  ```js
+  import { NURBS2D, NURBSPresets, IGA2DSolver, IGANonlinearSolver } from '../../shared/iga/index.js';
+  import { ROMEngine } from '../../shared/rom/index.js'; // needs ml-matrix loaded on the page
+  ```
+- **Older pages:** keep their classic `<script src>` tags. The engine files support both styles, so no change is needed.
+
 ## Rules
 - To change behaviour in only one phase, copy the file into that phase's own `src/`, point that page at the copy, and edit the copy.
 - Most files are classic scripts that define globals, so script order in each page's `index.html` matters. The `phase-1/*.js` files are ES modules.
