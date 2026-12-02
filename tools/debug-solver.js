@@ -1,7 +1,7 @@
-const NURBS2D = require('../app/simulations/phase-2-core/src/nurbs-2d.js');
-const { IGA2DSolver, GaussQuadrature2D } = require('../app/simulations/phase-2-core/src/iga-solver-2d.js');
+const NURBS2D = require('../app/shared/iga/nurbs-2d.js');
+const { IGA2DSolver, GaussQuadrature2D } = require('../app/shared/iga/iga-solver-2d.js');
 
-const NURBSPresets = require('../app/simulations/phase-2-core/src/nurbs-presets.js');
+const NURBSPresets = require('../app/shared/iga/nurbs-presets.js');
 
 const engine = new NURBS2D();
 const solver = new IGA2DSolver(engine);
