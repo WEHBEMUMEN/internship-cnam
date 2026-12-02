@@ -15,12 +15,12 @@
     <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom"></script>
 
     <!-- Shared Engines -->
-    <script src="../phase-2-core/src/nurbs-2d.js?v=3"></script>
-    <script src="../phase-2-core/src/nurbs-presets.js?v=3"></script>
-    <script src="../phase-2-core/src/refine-utils.js?v=3"></script>
-    <script src="../phase-2-core/src/iga-solver-2d.js?v=3"></script>
-    <script src="../phase-3-core/src/iga-nonlinear.js?v=3"></script>
-    <script src="../phase-3-core/src/rom-engine.js?v=3"></script>
+    <script src="../../shared/iga/nurbs-2d.js?v=3"></script>
+    <script src="../../shared/iga/nurbs-presets.js?v=3"></script>
+    <script src="../../shared/iga/refine-utils.js?v=3"></script>
+    <script src="../../shared/iga/iga-solver-2d.js?v=3"></script>
+    <script src="../../shared/iga/iga-nonlinear.js?v=3"></script>
+    <script src="../../shared/rom/rom-engine.js?v=3"></script>
     
     <!-- Dynamics & ECSW Engine -->
     <style>
@@ -203,7 +203,7 @@
     <!-- App Logic -->
     <script src="../../shared/performance.js"></script>
     <script src="src/core/dynamics-core.js"></script>
-    <script src="src/reduction/ecsw-engine.js"></script>
+    <script src="../../shared/phase-3/ecsw/ecsw-engine.js"></script>
     <script src="src/ui/app-visuals.js"></script>
     <script src="src/ui/app-audit.js"></script>
     <script src="src/reduction/offline-trainer.js"></script>

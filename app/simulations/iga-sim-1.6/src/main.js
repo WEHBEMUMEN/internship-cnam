@@ -1,4 +1,4 @@
-import { NURBSEngine } from './engine/iga.js';
+import { NURBSEngine } from '../../../shared/phase-1/iga-engine.js';
 import { PhysicsEngine } from './engine/physics.js';
 import { BasisPlot } from './ui/plot.js';
 

@@ -1,4 +1,4 @@
-import { KnotVector, BasisFunctions, NURBS, Curve } from './engine/iga.js';
+import { KnotVector, BasisFunctions, NURBS, Curve } from '../../../shared/phase-1/iga-basis.js';
 import { BasisPlot } from './ui/plot.js';
 
 class App {
