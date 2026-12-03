@@ -82,9 +82,14 @@ class OnlineSimulator {
             return { Phi_e, Phi_eT: Phi_e.transpose(), activeDofs };
         });
 
-        if (data.ecsw.Kp_red) {
-            this.Kp_red_mat = new Matrix(data.ecsw.Kp_red);
-        }
+        this.Kp_red_mat = data.ecsw.Kp_red ? new Matrix(data.ecsw.Kp_red) : null;
+
+        // Reduced mass and damping from 4.1a (Φᵀ M Φ and α Φᵀ M Φ). Without them the step falls back to quasi-static.
+        const rm = data.reducedMatrices || {};
+        this.rom.Mr = rm.M_r ? rm.M_r.map(r => Float64Array.from(r)) : null;
+        this.rom.Cr = rm.C_r ? rm.C_r.map(r => Float64Array.from(r)) : null;
+        this.rom.v = new Float64Array(this.rom.k);
+        this.rom.a = new Float64Array(this.rom.k);
         
         this.rom.u = new Float64Array(this.rom.phi.rows);
         this.viz.updateMesh(this.rom.u, 0);
@@ -111,9 +116,19 @@ class OnlineSimulator {
     }
 
     async run() {
-        while (this.isRunning) {
+        // one loop at a time (see 4.0), and a failing step stops the run visibly
+        const token = this._runToken = (this._runToken || 0) + 1;
+        while (this.isRunning && this._runToken === token) {
             const tStart = performance.now();
-            const iters = this.solveStep(this.t);
+            let iters;
+            try { iters = this.solveStep(this.t); }
+            catch (err) {
+                console.error('[Online ROM stopped] a time step failed:', err);
+                this.isRunning = false;
+                const btn = document.getElementById('btn-run');
+                if (btn) btn.innerHTML = '<i class="fa-solid fa-play"></i> Start Online ROM';
+                return;
+            }
             const tEnd = performance.now();
 
             this.t += this.dt;
@@ -134,94 +149,98 @@ class OnlineSimulator {
     }
 
     /**
-     * Hyper-Reduced Step (ECSW)
-     * For now, we'll do a simple Quasi-Static Online Solver for demonstration
-     * f_red(q) = f_ext_red
+     * Hyper-reduced transient step (ECSW + Newmark average acceleration, β = 1/4, γ = 1/2) in reduced coordinates:
+     *   M_r q̈ + C_r q̇ + Σ_e w_e Φ_eᵀ f_e(Φ q) = Φᵀ f_ext(t)
+     * the same scheme as the full DynamicsSolver. The previous version solved only f_red(q) = f_ext_red, a
+     * quasi-static answer that jumped to the static deflection in the first step and never oscillated.
      */
     solveStep(t = 0) {
-        const { Matrix } = window.mlMatrix;
+        const k = this.rom.k, dt = this.dt;
         const F0 = parseFloat(document.getElementById('input-fy').value);
         const forceType = document.getElementById('input-force-type').value;
-        
+
         let mag = 0;
         if (forceType === 'step') mag = F0;
         else if (forceType === 'impulse') mag = (t < 0.05) ? F0 : 0;
         else if (forceType === 'harmonic') mag = F0 * Math.sin(2 * Math.PI * 2 * t);
-        
-        // f_ext_red = Phi^T * f_ext
-        const f_ext_full = new Float64Array(this.rom.phi.rows);
-        const nU = this.patch.controlPoints.length;
-        const nV = this.patch.controlPoints[0].length;
-        const q = this.patch.q;
-        const V = this.patch.V;
+
+        // f_ext_red = Φᵀ f_ext (vertical load spread over the free end, as in 4.1a)
+        const nU = this.patch.controlPoints.length, nV = this.patch.controlPoints[0].length;
+        const qDeg = this.patch.q, V = this.patch.V, phi = this.rom.phi;
+        const f_ext_red = new Float64Array(k);
         for (let j = 0; j < nV; j++) {
-            const dofIdx = ((nU - 1) * nV + j) * 2 + 1;
-            const weight = (V[j + q + 1] - V[j]) / (q + 1);
-            f_ext_full[dofIdx] = -mag * weight;
+            const dof = ((nU - 1) * nV + j) * 2 + 1, f = -mag * (V[j + qDeg + 1] - V[j]) / (qDeg + 1);
+            for (let c = 0; c < k; c++) f_ext_red[c] += phi.get(dof, c) * f;
         }
-        const f_ext_red = this.rom.phiT.mmul(new Matrix([Array.from(f_ext_full)]).transpose());
 
-        // Simple Newton-Raphson in Reduced Space
-        // We evaluate only sampled elements!
-        for (let iter = 0; iter < 3; iter++) {
-            const u_full = this.rom.phi.mmul(this.rom.q).to2DArray().map(r => r[0]);
-            
-            // Hyper-reduced internal force & stiffness
-            // R_red = Phi^T * sum(w_e * f_e) - f_ext_red
-            const f_red_int = new Matrix(this.rom.k, 1);
-            const K_red_tangent = new Matrix(this.rom.k, this.rom.k);
+        const dynamic = !!this.rom.Mr;
+        const beta = 0.25, gamma = 0.5;
+        const a0 = 1 / (beta * dt * dt), a1 = gamma / (beta * dt), a2 = 1 / (beta * dt), a3 = 1 / (2 * beta) - 1;
+        const qn = Float64Array.from(this.rom.q.to1DArray()), vn = this.rom.v, an = this.rom.a;
+        const q = Float64Array.from(qn);
+        const kin = (qq) => {   // Newmark acceleration and velocity for a trial q_{n+1}
+            const a = new Float64Array(k), v = new Float64Array(k);
+            for (let i = 0; i < k; i++) {
+                a[i] = a0 * (qq[i] - qn[i]) - a2 * vn[i] - a3 * an[i];
+                v[i] = vn[i] + (1 - gamma) * dt * an[i] + gamma * dt * a[i];
+            }
+            return { a, v };
+        };
 
-            // ECSW ELEMENT LOOP (Hyper-Reduction)
-            this.rom.localPhis.forEach((local, i) => {
-                const w = this.rom.weights[i];
-                const res = this.fom.calculateElementContribution(this.patch, u_full, this.rom.indices[i]);
-                
-                const { f_e, k_e } = res;
-                const { Phi_e, Phi_eT } = local;
+        const maxIters = 10;
+        let iters = maxIters;
+        for (let iter = 0; iter < maxIters; iter++) {
+            const u_full = new Float64Array(phi.rows);
+            for (let d = 0; d < phi.rows; d++) { let s = 0; for (let c = 0; c < k; c++) s += phi.get(d, c) * q[c]; u_full[d] = s; }
 
-                const f_e_mat = new Matrix([Array.from(f_e)]).transpose();
-                const k_e_mat = new Matrix(k_e.map(r => Array.from(r)));
-
-                // Project element force and stiffness: Phi_e^T * f_e and Phi_e^T * k_e * Phi_e
-                const f_red_e = Phi_eT.mmul(f_e_mat);
-                const k_red_e = Phi_eT.mmul(k_e_mat).mmul(Phi_e);
-
-                for (let r = 0; r < this.rom.k; r++) {
-                    f_red_int.set(r, 0, f_red_int.get(r, 0) + w * f_red_e.get(r, 0));
-                    for (let c = 0; c < this.rom.k; c++) {
-                        K_red_tangent.set(r, c, K_red_tangent.get(r, c) + w * k_red_e.get(r, c));
+            // ECSW element loop: reduced internal force and tangent
+            const f_int = new Float64Array(k), Kt = Array.from({ length: k }, () => new Float64Array(k));
+            this.rom.localPhis.forEach((local, n) => {
+                const w = this.rom.weights[n];
+                const { f_e, k_e } = this.fom.calculateElementContribution(this.patch, u_full, this.rom.indices[n]);
+                const P = local.Phi_e, nl = f_e.length;
+                const KP = Array.from({ length: nl }, () => new Float64Array(k));   // k_e Φ_e
+                for (let r = 0; r < nl; r++) for (let s = 0; s < nl; s++) { const kv = k_e[r][s]; if (kv) for (let c = 0; c < k; c++) KP[r][c] += kv * P.get(s, c); }
+                for (let r = 0; r < nl; r++) {
+                    for (let i = 0; i < k; i++) {
+                        const pri = w * P.get(r, i);
+                        if (!pri) continue;
+                        f_int[i] += pri * f_e[r];
+                        for (let c = 0; c < k; c++) Kt[i][c] += pri * KP[r][c];
                     }
                 }
             });
-
-            // Add Reduced Penalty Stiffness (K_p_red is linear, so F_p_red = K_p_red * q)
-            // Note: K_p_red should be precomputed or passed in the package. 
-            // For now, we'll approximate or assume it's part of the ROM package.
             if (this.Kp_red_mat) {
-                f_red_int.add(this.Kp_red_mat.mmul(this.rom.q));
-                K_red_tangent.add(this.Kp_red_mat);
+                for (let i = 0; i < k; i++) for (let c = 0; c < k; c++) { const kp = this.Kp_red_mat.get(i, c); f_int[i] += kp * q[c]; Kt[i][c] += kp; }
             }
 
-            const R_red = f_ext_red.clone().sub(f_red_int);
-            const norm = Math.sqrt(R_red.to2DArray().reduce((sum, row) => sum + row[0]**2, 0));
-            
-            if (norm < 1e-6) break;
-
-            // Solve Reduced System: K_red * dq = R_red
-            // Since k is small (e.g. 5-20), we can use Matrix.solve or Gaussian Elimination
-            const dur = this.fom.gaussianElimination(K_red_tangent.to2DArray(), R_red.to2DArray().map(r => r[0]));
-            
-            for (let i = 0; i < this.rom.k; i++) {
-                this.rom.q.set(i, 0, this.rom.q.get(i, 0) + dur[i]);
+            // residual R = f_ext − M a − C v − f_int and effective tangent K_t + a0 M + a1 C
+            const R = new Float64Array(k), Keff = Kt.map(r => Array.from(r));
+            const { a, v } = kin(q);
+            for (let i = 0; i < k; i++) {
+                let inertia = 0;
+                if (dynamic) for (let c = 0; c < k; c++) {
+                    const m = this.rom.Mr[i][c], cc = this.rom.Cr ? this.rom.Cr[i][c] : 0;
+                    inertia += m * a[c] + cc * v[c];
+                    Keff[i][c] += a0 * m + a1 * cc;
+                }
+                R[i] = f_ext_red[i] - inertia - f_int[i];
             }
-            
-            // Reconstruct displacement for visualization
-            const u_final = this.rom.phi.mmul(this.rom.q).to2DArray().map(r => r[0]);
-            this.rom.u = new Float64Array(u_final);
-            
-            if (norm < 1e-6) return iter + 1;
+
+            const dq = this.fom.gaussianElimination(Keff, Array.from(R));
+            let dn = 0, qnorm = 0;
+            for (let i = 0; i < k; i++) { q[i] += dq[i]; dn += dq[i] * dq[i]; qnorm += q[i] * q[i]; }
+            if (Math.sqrt(dn) <= 1e-8 * Math.max(Math.sqrt(qnorm), 1e-12)) { iters = iter + 1; break; }
         }
-        return 3; // Max iters
+
+        // accept the step: state from the final q
+        const { a, v } = kin(q);
+        if (dynamic) { this.rom.a = a; this.rom.v = v; }
+        for (let i = 0; i < k; i++) this.rom.q.set(i, 0, q[i]);
+        const u = new Float64Array(phi.rows);
+        for (let d = 0; d < phi.rows; d++) { let s = 0; for (let c = 0; c < k; c++) s += phi.get(d, c) * q[c]; u[d] = s; }
+        this.rom.u = u;
+        return iters;
     }
 
     /**
@@ -264,6 +283,8 @@ class OnlineSimulator {
         this.t = 0;
         if (this.rom.u) this.rom.u.fill(0);
         if (this.rom.q) this.rom.q.fill(0);
+        if (this.rom.v) this.rom.v.fill(0);
+        if (this.rom.a) this.rom.a.fill(0);
         this.viz.updateMesh(this.rom.u || new Float64Array(0), 0);
         this.traceChart.data.labels = ["0.00"];
         this.traceChart.data.datasets[0].data = [0];

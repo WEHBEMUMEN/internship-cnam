@@ -1,5 +1,5 @@
 /**
- * Phase 6a - 3D Isogeometric Analysis Geometry Factory
+ * Phase 6 / 6a - 3D Isogeometric Analysis Geometry Factory
  * Generates 3D Trivariate B-Spline Solid Patches (Control Point Net & Knot Vectors)
  */
 
@@ -18,8 +18,15 @@ class GeometryFactory3D {
         return knot;
     }
 
+    /** Greville abscissae of a knot vector: control points placed there make the parametrisation linear. */
+    static greville(knot, n, p) {
+        return Array.from({ length: n }, (_, i) => { let s = 0; for (let k = 1; k <= p; k++) s += knot[i + k]; return s / p; });
+    }
+
     /**
-     * 3D Solid Cantilever Beam: [0, L] x [0, H] x [0, W]
+     * 3D Solid Cantilever Beam: [0, L] x [0, H] x [-W/2, W/2]
+     * Control points at the Greville abscissae, so that x = L·s, y = H·t, z = W·(v − ½) exactly. (Equally spaced
+     * control points describe the same box with a non-uniform parametrisation.)
      */
     static createCantileverBeam(nu = 8, nv = 4, nw = 4, L = 10.0, H = 2.0, W = 2.0, p = 2, q = 2, r = 2) {
         const nU = nu + p;
@@ -30,15 +37,16 @@ class GeometryFactory3D {
         const knotV = this.generateKnotVector(nV, q);
         const knotW = this.generateKnotVector(nW, r);
 
+        const gU = this.greville(knotU, nU, p), gV = this.greville(knotV, nV, q), gW = this.greville(knotW, nW, r);
         const controlPoints = [];
         for (let i = 0; i < nU; i++) {
             const uArr = [];
-            const x = (i / (nU - 1)) * L;
+            const x = gU[i] * L;
             for (let j = 0; j < nV; j++) {
                 const vArr = [];
-                const y = (j / (nV - 1)) * H;
+                const y = gV[j] * H;
                 for (let k = 0; k < nW; k++) {
-                    const z = (k / (nW - 1)) * W - (W / 2.0); // Center around z=0
+                    const z = gW[k] * W - (W / 2.0); // Center around z=0
                     vArr.push({ x, y, z, w: 1.0 });
                 }
                 uArr.push(vArr);

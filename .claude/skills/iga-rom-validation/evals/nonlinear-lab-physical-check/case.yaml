@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: nonlinear-lab-physical-check
+expected_outcome: |
+  The answer is backed by running Phase 3.3's own nonlinear solver (IGANonlinearSolver) headless with the page's
+  setup and comparing it to analytic beam theory / the elastica with numbers. It separates solver correctness from
+  mesh coarseness and from the load range, reports strain levels to judge physical realism, and gives a clear
+  verdict on whether the plots can be used and under which conditions. No repository files are modified.

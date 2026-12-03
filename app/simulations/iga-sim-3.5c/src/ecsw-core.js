@@ -136,7 +136,7 @@ window.ECSWCore = {
             globalDofMap[i*2+1] = activeIndices[i] * 2 + 1;
         }
 
-        const D = fomSolver.getPlaneStressD();
+        const D = fomSolver.getD();
 
         for (let gu = 0; gu < gRule.points.length; gu++) {
             const u = ((uMax - uMin) * gRule.points[gu] + (uMax + uMin)) / 2;

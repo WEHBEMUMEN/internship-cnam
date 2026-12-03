@@ -1,0 +1,12 @@
+{
+  "name": "cnam-iga-phase-tests",
+  "private": true,
+  "description": "Headless error tests for every simulation phase (see README.md)",
+  "scripts": {
+    "test": "node run-all.js"
+  },
+  "devDependencies": {
+    "mathjs": "11.8.0",
+    "ml-matrix": "6.11.1"
+  }
+}

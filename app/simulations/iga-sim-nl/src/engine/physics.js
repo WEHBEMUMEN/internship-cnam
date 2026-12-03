@@ -198,6 +198,29 @@ export class PhysicsEngine {
         return this.gaussianElimination(K, f);
     }
 
+    /**
+     * Exact derivative of F_int(u) = K_lin u + N(u) G u, with G = ∫ N′N′ᵀ dξ / L and N(u) = (EA/2) uᵀ G u
+     * (as in assembleGeometricStiffness):  K_T = K_lin + N G + EA (G u)(G u)ᵀ.
+     * K_lin + 3 K_geom is this only along u itself, so Newton with it converged linearly and never reached
+     * the tolerance in the page's 20 iterations.
+     */
+    assembleConsistentTangent(u, K_lin) {
+        const numCP = this.nurbs.controlPoints.length, samples = 100, dXi = 1.0 / samples, L_inv = 1.0 / this.L;
+        const G = Array.from({ length: numCP }, () => new Float64Array(numCP));
+        for (let s = 0; s <= samples; s++) {
+            const w = (s === 0 || s === samples) ? 0.5 * dXi : dXi;
+            const d1 = this.nurbs.evaluateAllBasisDerivatives(s * dXi, 1);
+            for (let i = 0; i < numCP; i++) for (let j = 0; j < numCP; j++) G[i][j] += d1[i] * d1[j] * L_inv * w;
+        }
+        const Gu = new Float64Array(numCP);
+        let uGu = 0;
+        for (let i = 0; i < numCP; i++) { for (let j = 0; j < numCP; j++) Gu[i] += G[i][j] * u[j]; uGu += u[i] * Gu[i]; }
+        const EA = this.axialRigidity, N_ax = 0.5 * EA * uGu;
+        const K = Array.from({ length: numCP }, () => new Float64Array(numCP));
+        for (let i = 0; i < numCP; i++) for (let j = 0; j < numCP; j++) K[i][j] = K_lin[i][j] + N_ax * G[i][j] + EA * Gu[i] * Gu[j];
+        return K;
+    }
+
     assembleGeometricStiffness(u) {
         const numCP = this.nurbs.controlPoints.length;
         const Kg = Array.from({ length: numCP }, () => new Float64Array(numCP));
@@ -254,7 +277,9 @@ export class PhysicsEngine {
             iterCount++;
             
             let K_curr;
-            if (method === 'newton' || (method === 'picard' && iter % 2 === 0)) {
+            if (method === 'newton') {
+                K_curr = this.assembleConsistentTangent(u, K_lin);
+            } else if (method === 'picard' && iter % 2 === 0) {
                 const K_geom = this.assembleGeometricStiffness(u);
                 K_curr = Array.from({ length: numCP }, (_, i) => new Float64Array(numCP));
                 for (let i = 0; i < numCP; i++) {
@@ -279,8 +304,11 @@ export class PhysicsEngine {
             const R = new Float64Array(numCP);
             for (let i = 0; i < numCP; i++) R[i] = loadF[i] - F_int[i];
 
+            // Out-of-balance force on the free DOFs only: the rows of fixed control points carry the support
+            // reactions, which do not vanish at equilibrium (with them the plotted residual never converged).
+            const fixed = new Set(bcs.map(bc => bc.index));
             let resNorm = 0;
-            for (let i = 0; i < numCP; i++) resNorm += R[i] * R[i];
+            for (let i = 0; i < numCP; i++) if (!fixed.has(i)) resNorm += R[i] * R[i];
             const currentRes = Math.sqrt(resNorm);
             residualHistory.push(currentRes);
 

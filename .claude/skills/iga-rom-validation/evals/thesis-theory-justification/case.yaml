@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: thesis-theory-justification
+expected_outcome: |
+  A written derivation (saved as a markdown file) of the Total Lagrangian formulation used in 5.3b: Green-Lagrange
+  strain, B_NL rows, internal force, material and geometric tangent stiffness, and the pullback mapping
+  y = Y(1 - 2 d(X)/H) with det J = 1 - 2d/H and the corrected x-derivative, each tied to the corresponding code in
+  solver.js, with a clear verdict that the code matches (or where it does not), and the validity range of the SVK law.

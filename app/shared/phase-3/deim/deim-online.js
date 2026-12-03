@@ -81,10 +81,11 @@ DEIMEngine.prototype.solveReduced = function (fomSolver, romEngine, patch, bcs, 
                 for (let j = 0; j < k; j++) u_full[d] += Phi.get(d, j) * ur[j];
             }
 
-            // 2. Assemble Full Tangent (required for nonlinear stability)
+            // 2. Tangent consistent with the DEIM residual below: d(f_red)/d(ur) = M_deim · K[P, :] · Φ (+ Kp_red).
+            // The projected full tangent Φᵀ K Φ is not the derivative of that residual, so Newton with it
+            // converged only linearly (about 6% per iteration) and stopped well short of the DEIM solution.
             const Kt_full = fomSolver.calculateTangentStiffness(patch, u_full);
-            fomSolver.applyPenaltyConstraints(Kt_full, null, u_full, patch, bcs);
-            const Kt_red = PhiT.mmul(new Matrix(Kt_full)).mmul(Phi).to2DArray();
+            const Kt_red = this._consistentTangent(Kt_full, Phi, M_deim, k);
 
             // 2. Compute F_int using the specialized HYPER-REDUCED assembly.
             // This is O(m) instead of O(N).
@@ -146,6 +147,36 @@ DEIMEngine.prototype.solveReduced = function (fomSolver, romEngine, patch, bcs, 
 };
 
 /**
+ * Jacobian of the DEIM reduced residual with respect to ur: M_deim · K[P, :] · Φ, plus the exact projected
+ * penalty Kp_red when the residual uses it. Rows of constrained DOFs are zero, as in the sampled force.
+ */
+DEIMEngine.prototype._consistentTangent = function (Kt_full, Phi, M_deim, k) {
+    const nDofs = Phi.rows;
+    const constrained = new Set((this.constrainedDofs || []).map(Number));
+    const KsPhi = [];   // m × k: sampled tangent rows times Φ
+    for (let j = 0; j < this.m; j++) {
+        const row = new Float64Array(k), dof = this.indices[j];
+        if (!constrained.has(dof)) {
+            const K = Kt_full[dof];
+            for (let d = 0; d < nDofs; d++) {
+                const kd = K[d];
+                if (kd !== 0) for (let c = 0; c < k; c++) row[c] += kd * Phi.get(d, c);
+            }
+        }
+        KsPhi.push(row);
+    }
+    const J = Array.from({ length: k }, () => new Array(k).fill(0));
+    for (let i = 0; i < k; i++) {
+        for (let j = 0; j < this.m; j++) {
+            const mij = M_deim[i][j];
+            if (mij !== 0) for (let c = 0; c < k; c++) J[i][c] += mij * KsPhi[j][c];
+        }
+        if (this.Kp_red) for (let c = 0; c < k; c++) J[i][c] += this.Kp_red[i][c];
+    }
+    return J;
+};
+
+/**
  * Specialized assembly that ONLY computes the values at DEIM indices.
  * This is the core of the speedup.
  */
@@ -186,7 +217,7 @@ DEIMEngine.prototype.calculateSampledInternalForce = function (fomSolver, patch,
                 const Eyy = dvdy + 0.5 * (dudy * dudy + dvdy * dvdy);
                 const Exy2 = (dudy + dvdx) + (dudx * dudy + dvdx * dvdy);
 
-                const D = fomSolver.getPlaneStressD();
+                const D = fomSolver.getD();
                 const Sxx = D[0][0] * Exx + D[0][1] * Eyy;
                 const Syy = D[1][0] * Exx + D[1][1] * Eyy;
                 const Sxy = D[2][2] * Exy2;

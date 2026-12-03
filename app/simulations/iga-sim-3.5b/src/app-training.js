@@ -55,9 +55,14 @@ DEIMBenchmarkApp.prototype.trainAll = async function() {
     const nConstrained = this._getConstrainedDofs().length;
     const nActive = nTotalDOFs - nConstrained;
 
-    // Scale defaults based on active system size
-    this.deimM = Math.min(Math.max(10, Math.floor(nActive * 0.15)), 80); 
-    this.k = Math.min(Math.max(5, Math.floor(this.deimM * 0.7)), 50); 
+    // Scale defaults based on active system size. POD modes (k) keep their original rule. U-DEIM samples the
+    // unassembled element forces, a larger space than the active DOFs, and its force basis is built from many more
+    // snapshots than the POD basis, so it gets twice the points and as many force modes as points (kf = m).
+    // With kf tied to k (10 points, 7 force modes) the default mesh was 5% off the full model; now 0.03%.
+    const mBase = Math.min(Math.max(10, Math.floor(nActive * 0.15)), 80);
+    this.k = Math.min(Math.max(5, Math.floor(mBase * 0.7)), 50);
+    this.deimM = Math.min(2 * mBase, 100);
+    this.deimKf = this.deimM;
 
     // UI Updates
     const uiM = document.getElementById('input-m');
@@ -134,9 +139,9 @@ DEIMBenchmarkApp.prototype.trainAll = async function() {
         });
     }
 
-    status.textContent = `Training U-DEIM (m=${this.deimM}, kf=${this.k})...`;
+    status.textContent = `Training U-DEIM (m=${this.deimM}, kf=${this.deimKf})...`;
     await new Promise(r => setTimeout(r, 10));
-    const deimInfo = await this.deimEngine.train(this.solverFOM, this.romEngine, this.patch, snapDisp, this.deimM, this.k, bcs);
+    const deimInfo = await this.deimEngine.train(this.solverFOM, this.romEngine, this.patch, snapDisp, this.deimM, this.deimKf, bcs);
     document.getElementById('input-m').disabled = false;
     document.getElementById('deim-info').textContent = `${deimInfo.m} interpolation points | ${deimInfo.elementCount} active elements`;
     

@@ -1,4 +1,4 @@
-// IGANonlinearSolver and ROMEngine are loaded as global scripts via index.html
+// IGANonlinearSolver and Lab33Physics (src/annulus-physics.js) are loaded as global scripts via index.html
 
 
 // ─── Colour maps ────────────────────────────────────────────────────────────
@@ -49,8 +49,9 @@ class Sparkline {
         this.ctx = canvas.getContext('2d');
         this.data = [];
     }
-    update(data) {
+    update(data, converged = true) {
         this.data = data;
+        this.converged = converged;
         this.draw();
     }
     draw() {
@@ -102,7 +103,7 @@ class Sparkline {
         // Convergence label
         if (data.length > 0) {
             const last = data[data.length - 1].norm;
-            ctx.fillStyle = last < 1e-4 ? '#10b981' : '#f59e0b';
+            ctx.fillStyle = this.converged ? '#10b981' : '#f59e0b';
             ctx.font = 'bold 9px monospace';
             ctx.fillText(`Res: ${last.toExponential(2)}`, 4, H - 6);
         }
@@ -147,7 +148,7 @@ class App33 {
         this.currentBenchmark = 'twist'; // 'twist' | 'torque'
         this.viewMode = 'disp';    // 'disp' | 'stress'
         this.showMap = false;
-        this.loadMag = 45; // degrees or kN
+        this.loadMag = 1; // degrees (twist) or N·mm (torque)
         this.steps = 5;
         this.patch = null;
         this.lastResult = null;
@@ -204,23 +205,26 @@ class App33 {
         this.currentBenchmark = type;
         this.lastResult = null;
         
-        // Annulus: Ri=2, Ro=4
-        this.patch = NURBSPresets.generateAnnulus(2.0, 4.0);
-        RefineUtils.apply(this.engine, this.patch, { p: 3, h: 1 }); // refine slightly
+        // Annulus Ri=2, Ro=4, refined to p=3, h=1; loads act on the outer edge (row nV-1)
+        this.physics = new Lab33Physics(this.engine, this.solverFOM);
+        this.patch = this.physics.patch;
 
         const loadSlider = document.getElementById('input-load');
         const loadLabelRow = document.getElementById('load-label-text');
         
         if (type === 'twist') {
-            loadSlider.max = 180;
-            loadSlider.value = 45;
-            this.loadMag = 45;
+            // Thick ring (Ri/Ro = 0.5): ~1° already gives ~2% strain, 5° ~12%; beyond ~10° the SVK model is meaningless
+            loadSlider.max = 10;
+            loadSlider.step = 0.1;
+            loadSlider.value = 1;
+            this.loadMag = 1;
             loadLabelRow.textContent = "Twist Angle θ (deg)";
         } else {
+            loadSlider.step = 1000;
             loadSlider.max = 500000;
             loadSlider.value = 100000;
             this.loadMag = 100000;
-            loadLabelRow.textContent = "Applied Torque M (kN·mm)";
+            loadLabelRow.textContent = "Applied Torque M (N·mm)";
         }
         document.getElementById('load-val').textContent = this.loadMag;
 
@@ -257,11 +261,12 @@ class App33 {
         this.clearOverlays();
         const cps = this.patch.controlPoints;
         const nU = cps.length;
+        const jOut = cps[0].length - 1;
 
         // Force arrows on outer boundary
         if (this.currentBenchmark === 'torque') {
-            for (let i = 0; i < nU; i += 2) {
-                const cp = cps[i][1];
+            for (let i = 0; i < nU - 1; i += 2) {
+                const cp = cps[i][jOut];
                 const r = Math.sqrt(cp.x*cp.x + cp.y*cp.y);
                 const tx = -cp.y / r, ty = cp.x / r;
                 const arrowDir = new THREE.Vector3(tx, ty, 0);
@@ -273,119 +278,53 @@ class App33 {
         }
     }
 
-    getBCs(magAngleDeg = 0) {
-        const bcs = [];
-        const nU = this.patch.controlPoints.length;
-        
-        // Fixed inner boundary
-        for (let i = 0; i < nU; i++) {
-            bcs.push({ i, j: 0, axis: 'both', value: 0 });
-        }
-
-        if (this.currentBenchmark === 'twist') {
-            const theta = magAngleDeg * Math.PI / 180;
-            for (let i = 0; i < nU; i++) {
-                const cp = this.patch.controlPoints[i][1];
-                const nx = cp.x * Math.cos(theta) - cp.y * Math.sin(theta);
-                const ny = cp.x * Math.sin(theta) + cp.y * Math.cos(theta);
-                bcs.push({ i, j: 1, axis: 'x', value: nx - cp.x });
-                bcs.push({ i, j: 1, axis: 'y', value: ny - cp.y });
-            }
-        }
-        return bcs;
-    }
-
-    getFollowerLoads(totalMag, uDisp) {
-        const loads = [];
-        const nU = this.patch.controlPoints.length;
-        const nV = this.patch.controlPoints[0].length;
-        
-        for (let i = 0; i < nU; i++) {
-            const cp = this.patch.controlPoints[i][1];
-            let px = cp.x, py = cp.y;
-            if (uDisp) {
-                const idx = (i * nV + 1) * 2;
-                px += uDisp[idx];
-                py += uDisp[idx+1];
-            }
-            const r = Math.sqrt(px*px + py*py);
-            if (r < 1e-12) continue;
-            
-            const tx = -py / r;
-            const ty = px / r;
-            
-            let nodeForce = totalMag / (nU - 1);
-            if (i === 0 || i === nU - 1) nodeForce /= 2;
-
-            loads.push({ type: 'nodal', i, j: 1, fx: nodeForce * tx, fy: nodeForce * ty });
-        }
-        return loads;
-    }
-
     updatePhysics() {
         if (!this.patch) return;
         const t0 = performance.now();
-        const steps = this.steps;
-        
-        let result = null;
-        let u = null;
-        let residualHist = [];
 
-        if (this.currentBenchmark === 'twist') {
-            // Built-in solver steps handle prescribed increments
-            const bcs = this.getBCs(this.loadMag);
-            result = this.solverFOM.solveNonlinear(this.patch, bcs, [], { iterations: 15, steps: steps });
-            residualHist = result.residualHistory;
-        } else {
-            // Torque: External increment loop to update follower forces based on current deformation
-            const bcs = this.getBCs(0);
-            u = new Float64Array(this.patch.controlPoints.length * this.patch.controlPoints[0].length * 2);
-            for (let s = 1; s <= steps; s++) {
-                const fraction = s / steps;
-                const currentLoads = this.getFollowerLoads(this.loadMag * fraction, u);
-                
-                // One step in the solver since we're stepping externally
-                const stepRes = this.solverFOM.solveNonlinear(this.patch, bcs, currentLoads, { iterations: 15, steps: 1, initialU: u });
-                
-                u = stepRes.u;
-                // Accumulate residuals for sparkline
-                stepRes.residualHistory.forEach(h => residualHist.push({step: s, iter: h.iter, norm: h.norm}));
-                
-                if (stepRes.residualHistory.length > 0) {
-                     const lastNorm = stepRes.residualHistory[stepRes.residualHistory.length - 1].norm;
-                     if (lastNorm > 100 || isNaN(lastNorm)) break; // Divergence stop
-                }
-            }
-            result = { u, residualHistory: residualHist };
-        }
+        // Twist: outer edge rotated rigidly by θ, ramped in angle.
+        // Torque: tangential follower traction on the outer edge, updated inside every Newton iteration.
+        const result = this.currentBenchmark === 'twist'
+            ? this.physics.solveTwist(this.loadMag, this.steps)
+            : this.physics.solveTorque(this.loadMag, this.steps);
 
         const dt = performance.now() - t0;
-        this.lastResult = result;
-
         document.getElementById('time-val').textContent = dt.toFixed(1);
-        
-        // Calculate max reaction force for twist mode
-        let maxR = 0;
-        if (this.currentBenchmark === 'twist') {
-            const F_int = this.solverFOM.calculateInternalForce(this.patch, result.u);
-            const nU = this.patch.controlPoints.length;
-            const nV = this.patch.controlPoints[0].length;
-            let sumRx = 0, sumRy = 0;
-            for (let i=0; i<nU; i++) {
-                sumRx += Math.abs(F_int[(i*nV+1)*2]);
-                sumRy += Math.abs(F_int[(i*nV+1)*2+1]);
-            }
-            maxR = Math.sqrt(sumRx*sumRx + sumRy*sumRy) / 1000; // to kN vaguely
-        }
-        document.getElementById('reaction-val').textContent = this.currentBenchmark === 'twist' ? maxR.toFixed(1) : (this.loadMag/1000).toFixed(1);
-
-        this.sparkline.update(result.residualHistory);
+        this.sparkline.update(result.residualHistory, result.converged);
 
         const hasBadValues = result.u.some(v => !isFinite(v));
         if (hasBadValues) {
             console.warn('Solver diverged — mesh frozen at last stable state');
             this._render();
             return;
+        }
+        this.lastResult = result;
+
+        // Torque transmitted to the clamped inner edge (equals the applied torque in equilibrium)
+        const T = this.physics.reactionTorque(result.u);
+        document.getElementById('reaction-val').textContent = T.toExponential(2);
+        document.getElementById('rotation-val').textContent = this.physics.outerRotationDeg(result.u).toFixed(2);
+
+        // Strain level: SVK is only meaningful for small strains; det F <= 0 means the material inverted
+        const { maxStrain, minDetF } = this.physics.strainSummary(result.u);
+        const strainEl = document.getElementById('strain-val');
+        const noteEl = document.getElementById('strain-note');
+        strainEl.textContent = (maxStrain * 100).toFixed(1);
+        if (minDetF <= 0) {
+            strainEl.style.color = '#ef4444';
+            noteEl.textContent = 'Material inverted (det F ≤ 0): not a physical state';
+            noteEl.style.color = '#ef4444';
+        } else if (maxStrain > 0.05) {
+            strainEl.style.color = '#f59e0b';
+            noteEl.textContent = 'Strain > 5%: outside the small-strain range of the SVK material';
+            noteEl.style.color = '#f59e0b';
+        } else {
+            strainEl.style.color = '#10b981';
+            noteEl.textContent = 'Small strain: within the SVK model range';
+            noteEl.style.color = '#10b981';
+        }
+        if (!result.converged) {
+            noteEl.textContent += ' · Newton did not converge in every step';
         }
 
         this.updateMesh(result.u);
@@ -411,11 +350,9 @@ class App33 {
                     if (this.viewMode === 'disp') {
                         field = Math.sqrt(disp.x * disp.x + disp.y * disp.y);
                     } else {
+                        // von Mises of the 2nd Piola–Kirchhoff stress, same material law as the solve (plane strain)
                         try {
-                            const s = this.solverFOM.getNumericalStress(
-                                this.patch, uDisp, u, v,
-                                this.solverFOM.E, this.solverFOM.nu);
-                            const vm = s.vonMises;
+                            const vm = this.physics.fieldAt(uDisp, u, v).vonMises;
                             field = isFinite(vm) ? vm : 0;
                         } catch (_) { field = 0; }
                     }
@@ -454,7 +391,7 @@ class App33 {
         });
 
         const unit = this.viewMode === 'disp' ? 'mm' : 'MPa';
-        const label = this.viewMode === 'disp' ? 'Displacement' : 'Von Mises';
+        const label = this.viewMode === 'disp' ? 'Displacement' : 'Von Mises (2nd PK)';
         document.getElementById('colorbar-label').textContent = label;
         const colorFnCb = this.viewMode === 'stress' ? coolwarm : jet;
         this.colorbar = new Colorbar(

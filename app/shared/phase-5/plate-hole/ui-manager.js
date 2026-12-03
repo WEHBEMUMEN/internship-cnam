@@ -225,17 +225,15 @@ document.addEventListener('DOMContentLoaded', () => {
     // Controls
     if (btnPlay) {
         btnPlay.addEventListener('click', () => {
-            isPlaying = !isPlaying;
-            if (isPlaying) {
+            if (isPlaying) stopPlaying();
+            else {
+                isPlaying = true;
                 btnPlay.innerHTML = '<i class="fa-solid fa-pause"></i> Pause Sim';
                 btnPlay.style.background = 'linear-gradient(135deg, #ef4444, #b91c1c)';
                 btnPlay.style.boxShadow = '0 10px 20px -5px rgba(239, 68, 68, 0.4)';
                 lastFrameTime = performance.now();
-                animate();
-            } else {
-                btnPlay.innerHTML = '<i class="fa-solid fa-play"></i> Run Simulation';
-                btnPlay.style.background = 'linear-gradient(135deg, var(--primary), var(--primary-dark))';
-                btnPlay.style.boxShadow = '0 10px 20px -5px rgba(124, 58, 237, 0.4)';
+                const token = ++loopToken;   // a frame still queued from before the pause must not start a second loop
+                requestAnimationFrame(() => animate(token));
             }
         });
     }
@@ -406,10 +404,32 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function animate() {
-        if (!isPlaying) return;
+    let loopToken = 0;
+    function stopPlaying(error = null) {
+        isPlaying = false;
+        loopToken++;
+        if (btnPlay) {
+            btnPlay.innerHTML = '<i class="fa-solid fa-play"></i> Run Simulation';
+            btnPlay.style.background = 'linear-gradient(135deg, var(--primary), var(--primary-dark))';
+            btnPlay.style.boxShadow = '0 10px 20px -5px rgba(124, 58, 237, 0.4)';
+        }
+        if (error) {
+            // Before, an exception in a step ended the loop silently while the button still said "Pause",
+            // so Pause → Run appeared to do nothing.
+            console.error('[Simulation stopped] a time step failed:', error);
+            if (btnPlay) btnPlay.title = 'Stopped: ' + (error.message || error);
+        }
+    }
 
-        runSingleStep();
+    function animate(token) {
+        if (!isPlaying || token !== loopToken) return;
+
+        try {
+            runSingleStep();
+        } catch (err) {
+            stopPlaying(err);
+            return;
+        }
 
         const now = performance.now();
         frameCount++;
@@ -422,6 +442,6 @@ document.addEventListener('DOMContentLoaded', () => {
             fpsTimer = 0;
         }
 
-        requestAnimationFrame(animate);
+        requestAnimationFrame(() => animate(token));
     }
 });

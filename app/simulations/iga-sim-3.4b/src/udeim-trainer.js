@@ -240,7 +240,7 @@ UDEIMEngine.prototype._computeLocalForce = function(fomSolver, patch, el, u_disp
             const Eyy = dvdy + 0.5 * (dudy*dudy + dvdy*dvdy);
             const Exy2 = (dudy + dvdx) + (dudx*dudy + dvdx*dvdy);
             
-            const D = fomSolver.getPlaneStressD();
+            const D = fomSolver.getD();
             const Sxx = D[0][0]*Exx + D[0][1]*Eyy;
             const Syy = D[1][0]*Exx + D[1][1]*Eyy;
             const Sxy = D[2][2]*Exy2;

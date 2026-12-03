@@ -182,15 +182,33 @@ class DynamicsSolver {
                 await options.onIter(u_next, iter + 1, Math.sqrt(norm));
             }
 
-            if (Math.sqrt(norm) < tol) {
-                // Converged! Update state
-                this.u = u_next;
-                this.a = a_next;
-                this.v = v_next;
+            // Converged when the update is small relative to the displacement. An absolute tolerance stopped
+            // small-amplitude motions after one iteration.
+            let unorm = 0;
+            for (let i = 0; i < this.dofs; i++) unorm += u_next[i] * u_next[i];
+            if (Math.sqrt(norm) <= tol * Math.max(Math.sqrt(unorm), 1e-12)) {
+                this._commitState(u_next, u_n, v_n, a_n, dt);
                 return { iters: iter + 1, converged: true };
             }
         }
 
+        this._commitState(u_next, u_n, v_n, a_n, dt);
         return { iters: maxIters, converged: false };
+    }
+
+    /**
+     * Accept u_{n+1} and rebuild v_{n+1}, a_{n+1} from it with the Newmark relations. They must come from the
+     * final u, not from the iterate before the last Newton update.
+     */
+    _commitState(u_next, u_n, v_n, a_n, dt) {
+        const a0 = 1 / (this.beta * dt * dt), a2 = 1 / (this.beta * dt), a3 = 1 / (2 * this.beta) - 1;
+        const a_next = new Float64Array(this.dofs), v_next = new Float64Array(this.dofs);
+        for (let i = 0; i < this.dofs; i++) {
+            a_next[i] = a0 * (u_next[i] - u_n[i]) - a2 * v_n[i] - a3 * a_n[i];
+            v_next[i] = v_n[i] + (1 - this.gamma) * dt * a_n[i] + this.gamma * dt * a_next[i];
+        }
+        this.u = u_next;
+        this.v = v_next;
+        this.a = a_next;
     }
 }

@@ -305,13 +305,20 @@ export class PhysicsEngine {
         // Simple heuristic for boundary conditions in the reduced space
         const isRightFixed = bcs.some(bc => bc.index >= numCP - 2);
 
+        // Bending with both ends fixed (clamped–clamped, two control points per end): sin(πξ)·sin((m+1)πξ) has zero
+        // value AND zero slope at both ends. Plain sin((m+1)πξ) has a slope there, so it cannot represent a clamped
+        // beam and the ROM was 4x off the full solve.
+        const clampedBoth = this.physicsMode !== 'axial' && isRightFixed && bcs.some(bc => bc.index === 1);
         for (let m = 0; m < modes; m++) {
             for (let i = 0; i < numCP; i++) {
                 const xi = i / (numCP - 1);
-                // Sinusoidal shapes are an excellent general basis for beam modal analysis
-                phi[i][m] = isRightFixed ? Math.sin((m + 1) * Math.PI * xi) : Math.sin((m + 0.5) * Math.PI * xi);
+                if (clampedBoth) phi[i][m] = Math.sin(Math.PI * xi) * Math.sin((m + 1) * Math.PI * xi);
+                else phi[i][m] = isRightFixed ? Math.sin((m + 1) * Math.PI * xi) : Math.sin((m + 0.5) * Math.PI * xi);
             }
         }
+        // The full solver fixes these control points; the basis must vanish there too, so that the reduced model
+        // solves the same constrained problem (Φᵀ K Φ is otherwise built from the unconstrained K).
+        bcs.forEach(bc => { if (bc.index >= 0 && bc.index < numCP) phi[bc.index].fill(0); });
         return phi;
     }
 
