@@ -44,7 +44,13 @@ class MappingSolver {
         this.mappedSolverType = 'ECSW'; // 'FOM' | 'Galerkin' | 'ECSW'
         this.ecswElements = [];
         this.ecswWeights = [];
-        this.Phi = null;       // POD Reduced Basis [phi1, phi2]
+        this.Phi = null;       // POD reduced basis (rows = modes)
+        this.romModes = 4;             // number of POD modes kept
+        this.romTrainingLevels = 4;    // load levels per direction in the training sweep
+        this.romTrainingMaxAmp = 300;  // largest training load = top of the force-amplitude slider
+        this.ecswTolerance = 1e-4;     // relative force-fit tolerance for the NNLS element selection
+        this.podEnergy = null;
+        this.ecswFitError = null;
         
         // Reduced coordinate states
         this.qMapped = null;   // Reduced displacement coordinates [q1, q2]
@@ -526,264 +532,230 @@ class MappingSolver {
     /**
      * Train the reference-mapped ECSW weights live and build Gram-Schmidt orthonormal POD basis
      */
+    /**
+     * Offline ROM training for the current shape (mu, r):
+     *   1. Snapshots: nonlinear static solves (with load stepping) for tip and mid-span loads,
+     *      both directions, up to the largest force amplitude on the slider.
+     *   2. Reduced basis Phi: POD of the snapshots (method of snapshots).
+     *   3. ECSW: element weights from non-negative least squares (Lawson-Hanson) so that the
+     *      weighted sum of reduced element forces reproduces the full reduced force on every snapshot.
+     * Runs on every mu / r change, so it is kept to ~16 static solves on the reference mesh.
+     */
     trainECSW() {
-        console.log("[ECSW] Training Reference-Mapped ECSW Integration Rule...");
-        
-        const nDofs = this.referencePatch.controlPoints.length * this.referencePatch.controlPoints[0].length * 2;
-        const snapshots = [];
-        
         const nU = this.referencePatch.controlPoints.length;
         const nV = this.referencePatch.controlPoints[0].length;
-        const igaSolver = new window.IGA2DSolver(this.engine);
+        const nDofs = nU * nV * 2;
 
-        // Generate Mode 1 (Non-linear bending compliance) via static NR solves
-        const u_static = new Float64Array(nDofs);
-        const F_static = new Float64Array(nDofs).fill(0);
-        for (let j = 0; j < nV; j++) {
-            const idx = ((nU - 1) * nV + j) * 2 + 1; // Y-direction at right edge
-            F_static[idx] = 1.5 / nV; // Scaled load
-        }
-        for (let iter = 0; iter < 5; iter++) {
-            const { K: K_stat, F_int: F_int_stat } = this.assembleMappedNonlinearForceAndStiffness(this.mu, this.r, u_static, false);
-            const R_stat = new Float64Array(nDofs);
-            for (let i = 0; i < nDofs; i++) {
-                R_stat[i] = F_static[i] - F_int_stat[i];
-            }
-            this.applyClamping(K_stat, R_stat);
-            const du_stat = igaSolver.gaussianElimination(K_stat, R_stat);
-            for (let i = 0; i < nDofs; i++) {
-                u_static[i] += du_stat[i];
-            }
-        }
-        const snap1 = u_static;
-        console.log(`[ECSW] Static solve snap1 tip Y: ${snap1[((nU-1)*nV + nV-1)*2 + 1].toExponential(4)}`);
-        
-        // Generate Mode 2: Pure Tension
-        const snap2 = new Float64Array(nDofs);
-        for (let i = 0; i < nU; i++) {
-            const x = (i / (nU - 1)) * this.L;
-            for (let j = 0; j < nV; j++) {
-                const dofX = (i * nV + j) * 2;
-                snap2[dofX] = (x / this.L) * 0.5;
-            }
-        }
-
-        // Generate Mode 3 (Non-linear mid-span bending/shear compliance)
-        const u_mid = new Float64Array(nDofs);
-        const F_mid = new Float64Array(nDofs).fill(0);
-        const midU = Math.floor(nU / 2);
-        for (let j = 0; j < nV; j++) {
-            const idx = (midU * nV + j) * 2 + 1; // Y direction at mid-span
-            F_mid[idx] = 1.5 / nV;
-        }
-        for (let iter = 0; iter < 5; iter++) {
-            const { K: K_stat, F_int: F_int_stat } = this.assembleMappedNonlinearForceAndStiffness(this.mu, this.r, u_mid, false);
-            const R_stat = new Float64Array(nDofs);
-            for (let i = 0; i < nDofs; i++) {
-                R_stat[i] = F_mid[i] - F_int_stat[i];
-            }
-            this.applyClamping(K_stat, R_stat);
-            const du_stat = igaSolver.gaussianElimination(K_stat, R_stat);
-            for (let i = 0; i < nDofs; i++) {
-                u_mid[i] += du_stat[i];
-            }
-        }
-        const snap3 = u_mid;
-
-        snapshots.push(snap1, snap2, snap3);
-
-        // Orthonormalize snapshots via Gram-Schmidt to construct POD Reduced Basis
-        const Phi = [];
-        for (let s = 0; s < snapshots.length; s++) {
-            const snap = snapshots[s];
-            const phi_unnorm = new Float64Array(snap);
-
-            for (let b = 0; b < Phi.length; b++) {
-                const phi_b = Phi[b];
-                let dot = 0;
-                for (let i = 0; i < nDofs; i++) {
-                    dot += snap[i] * phi_b[i];
-                }
-                for (let i = 0; i < nDofs; i++) {
-                    phi_unnorm[i] -= dot * phi_b[i];
+        // 1. Snapshot collection (load sweep, warm-started from the previous level)
+        const snapshots = [];
+        const levels = this.romTrainingLevels;
+        for (const col of [nU - 1, Math.floor(nU / 2)]) {
+            for (const sign of [1, -1]) {
+                let u = new Float64Array(nDofs);
+                for (let l = 1; l <= levels; l++) {
+                    const F = new Float64Array(nDofs);
+                    for (let j = 0; j < nV; j++) {
+                        F[(col * nV + j) * 2 + 1] = sign * this.romTrainingMaxAmp * (l / levels) / nV;
+                    }
+                    u = this.solveStaticMapped(F, u);
+                    snapshots.push(u);
                 }
             }
+        }
 
-            let norm = 0;
-            for (let i = 0; i < nDofs; i++) norm += phi_unnorm[i] * phi_unnorm[i];
-            norm = Math.sqrt(norm);
-            if (norm > 1e-12) {
-                for (let i = 0; i < nDofs; i++) phi_unnorm[i] /= norm;
-                Phi.push(phi_unnorm);
-            }
+        // 2. POD basis
+        const { Phi, energy } = this.computePOD(snapshots, this.romModes);
+        for (const phi of Phi) {
+            for (let j = 0; j < nV; j++) { phi[j * 2] = 0; phi[j * 2 + 1] = 0; } // clamped DOFs
         }
         this.Phi = Phi;
-        
-        // Zero out boundary DOFs to prevent penalty projection numeric pollution
-        for (let b = 0; b < this.Phi.length; b++) {
-            for (let j = 0; j < nV; j++) {
-                const baseDof = j * 2;
-                this.Phi[b][baseDof] = 0.0;
-                this.Phi[b][baseDof + 1] = 0.0;
-            }
-        }
+        this.podEnergy = energy;
+        this.qMapped = new Float64Array(Phi.length);
+        this.dqMapped = new Float64Array(Phi.length);
+        this.d2qMapped = new Float64Array(Phi.length);
 
-        // Initialize state vectors for reduced order model dynamically based on Phi length
-        this.qMapped = new Float64Array(this.Phi.length).fill(0);
-        this.dqMapped = new Float64Array(this.Phi.length).fill(0);
-        this.d2qMapped = new Float64Array(this.Phi.length).fill(0);
-        
-        // Construct virtual force fitting matrix G and target vector b using true non-linear forces
+        // 3. ECSW weights: column e stacks Phi^T f_e(u_s) over all snapshots s
         const nElements = this.precomputedGauss.length;
-        const dim = snapshots.length * nDofs;
-        const G = Array.from({ length: nElements }, () => new Float64Array(dim));
-        const b = new Float64Array(dim);
-        
-        snapshots.forEach((snap, sIdx) => {
-            const offset = sIdx * nDofs;
-            for (let eIdx = 0; eIdx < nElements; eIdx++) {
-                const Fe_nonlinear = this.getElementNonlinearInternalForce(this.mu, this.r, snap, eIdx);
-                // Remove clamping entries from signature fitting to avoid NNLS dominance
-                for (let j = 0; j < nV; j++) {
-                    const baseDof = j * 2;
-                    Fe_nonlinear[baseDof] = 0;
-                    Fe_nonlinear[baseDof + 1] = 0;
-                }
-                for (let i = 0; i < nDofs; i++) {
-                    G[eIdx][offset + i] = Fe_nonlinear[i];
-                    b[offset + i] += Fe_nonlinear[i];
+        const columns = [];
+        for (let e = 0; e < nElements; e++) {
+            const col = [];
+            for (const u of snapshots) {
+                const fe = this.getElementNonlinearInternalForce(this.mu, this.r, u, e);
+                for (const phi of Phi) {
+                    let v = 0;
+                    for (let i = 0; i < nDofs; i++) v += phi[i] * fe[i];
+                    col.push(v);
                 }
             }
-        });
-        
-        // Seeding Clamp boundary elements [0, 1], notch elements [8, 9, 10], and load tip elements [17, 18]
-        const selected = [0, 1, 8, 9, 10, 17, 18];
-        let solInit = this.leastSquaresOMP(selected.map(e => G[e]), b);
-        let iterWeightsInit = solInit.map(w => Math.max(0.1, w));
-        
-        let residual = new Float64Array(b);
-        for (let i = 0; i < selected.length; i++) {
-            const eIdx = selected[i];
-            const w = iterWeightsInit[i];
-            for (let d = 0; d < dim; d++) {
-                residual[d] -= w * G[eIdx][d];
-            }
+            columns.push(Float64Array.from(col));
         }
-        
-        const bNorm = Math.sqrt(b.reduce((sum, val) => sum + val * val, 0));
-        
-        const maxSelected = 10; // Try 10 elements for a slightly larger and more representative uniform subset
-        for (let iter = selected.length; iter < maxSelected; iter++) {
-            let bestIdx = -1;
-            let maxProj = -1e-10;
-            
-            for (let e = 0; e < nElements; e++) {
-                if (selected.includes(e)) continue;
-                
-                let proj = 0;
-                for (let i = 0; i < dim; i++) {
-                    proj += G[e][i] * residual[i];
-                }
-                
-                if (proj > maxProj) {
-                    maxProj = proj;
-                    bestIdx = e;
-                }
-            }
-            
-            if (bestIdx === -1 || maxProj <= 0) break;
-            
-            selected.push(bestIdx);
-            
-            const sol = this.leastSquaresOMP(selected.map(e => G[e]), b);
-            const iterWeights = sol.map(w => Math.max(0.1, w));
-            
-            residual = new Float64Array(b);
-            for (let i = 0; i < selected.length; i++) {
-                const eIdx = selected[i];
-                const w = iterWeights[i];
-                for (let d = 0; d < dim; d++) {
-                    residual[d] -= w * G[eIdx][d];
-                }
-            }
-            
-            const resNorm = Math.sqrt(residual.reduce((sum, val) => sum + val * val, 0));
-            if (resNorm / bNorm < 0.05) break;
-        }
-        
-        // Set robust, physically-justified uniform domain-representative weights
-        this.ecswElements = selected;
-        const uniformWeight = nElements / selected.length;
-        const tempWeights = Array(selected.length).fill(uniformWeight);
-        this.ecswWeights = tempWeights;
-        
-        // Dynamic Stiffness Calibration: scale weights so Kr (ECSW) matches Kr (Full) exactly for the bending mode
-        // Calibrate at the ACTUAL operating configuration (mu, r), not the flat reference (mu, 0.0)
-        const KMappedFull = this.assembleMappedStiffness(this.mu, this.r, false);
-        const KMappedECSW = this.assembleMappedStiffness(this.mu, this.r, true);
-        let kr_full = 0, kr_ecsw = 0;
-        const phi0 = this.Phi[0];
-        for (let d = 0; d < nDofs; d++) {
-            let kCol_full = 0, kCol_ecsw = 0;
-            for (let col = 0; col < nDofs; col++) {
-                kCol_full += KMappedFull[d][col] * phi0[col];
-                kCol_ecsw += KMappedECSW[d][col] * phi0[col];
-            }
-            kr_full += phi0[d] * kCol_full;
-            kr_ecsw += phi0[d] * kCol_ecsw;
-        }
-        
-        const calibrationScale = kr_ecsw > 0 ? (kr_full / kr_ecsw) : 1.0;
-        this.ecswWeights = tempWeights.map(w => w * calibrationScale);
-        
-        console.log(`[ECSW] Trained active subset: [${this.ecswElements.join(', ')}] with calibrated weights [${this.ecswWeights.map(w => w.toFixed(3)).join(', ')}] (Scale: ${calibrationScale.toFixed(4)})`);
+        const target = new Float64Array(columns[0].length);
+        for (const col of columns) for (let i = 0; i < target.length; i++) target[i] += col[i];
+
+        const { w, relResidual } = this.solveNNLS(columns, target, this.ecswTolerance);
+        this.ecswElements = [];
+        this.ecswWeights = [];
+        w.forEach((we, e) => { if (we > 0) { this.ecswElements.push(e); this.ecswWeights.push(we); } });
+        this.ecswFitError = relResidual;
+
+        console.log(`[ROM] ${snapshots.length} snapshots -> ${Phi.length} POD modes (energy ${(energy * 100).toFixed(4)}%) | ECSW ${this.ecswElements.length}/${nElements} elements, force fit error ${(relResidual * 100).toFixed(3)}%`);
     }
 
-    leastSquaresOMP(basis, target) {
-        const n = basis.length;
-        const ATA = Array.from({ length: n }, () => new Float64Array(n).fill(0));
-        const ATb = new Float64Array(n).fill(0);
-        
-        for (let i = 0; i < n; i++) {
+    /**
+     * Nonlinear static solve on the mapped reference domain (Newton-Raphson), warm-started from u0.
+     */
+    solveStaticMapped(F, u0) {
+        const nDofs = F.length;
+        const u = Float64Array.from(u0);
+        const igaSolver = new window.IGA2DSolver(this.engine);
+        let fNorm = 0;
+        for (let i = 0; i < nDofs; i++) fNorm += F[i] * F[i];
+        fNorm = Math.sqrt(fNorm) || 1;
+
+        for (let iter = 0; iter < 20; iter++) {
+            const { K, F_int } = this.assembleMappedNonlinearForceAndStiffness(this.mu, this.r, u, false);
+            const R = new Float64Array(nDofs);
+            for (let i = 0; i < nDofs; i++) R[i] = F[i] - F_int[i];
+            this.applyClamping(K, R);
+            let rNorm = 0;
+            for (let i = 0; i < nDofs; i++) rNorm += R[i] * R[i];
+            if (Math.sqrt(rNorm) < 1e-8 * fNorm) break;
+            const du = igaSolver.gaussianElimination(K, R);
+            for (let i = 0; i < nDofs; i++) u[i] += du[i];
+        }
+        return u;
+    }
+
+    /**
+     * POD by the method of snapshots: eigen-decomposition of the snapshot correlation matrix.
+     * Returns the k leading orthonormal modes and the fraction of snapshot energy they capture.
+     */
+    computePOD(snapshots, k) {
+        const ns = snapshots.length;
+        const nd = snapshots[0].length;
+        const C = snapshots.map(a => snapshots.map(b => {
+            let s = 0;
+            for (let i = 0; i < nd; i++) s += a[i] * b[i];
+            return s;
+        }));
+        const { values, vectors } = this.symmetricEigen(C);
+        const order = values.map((v, i) => [v, i]).sort((x, y) => y[0] - x[0]);
+        const total = order.reduce((acc, [v]) => acc + Math.max(v, 0), 0) || 1;
+        const kEff = Math.min(k, ns);
+
+        const Phi = [];
+        let captured = 0;
+        for (let m = 0; m < kEff; m++) {
+            const [lambda, j] = order[m];
+            if (lambda <= 1e-14 * total) break;
+            const phi = new Float64Array(nd);
+            for (let s = 0; s < ns; s++) {
+                const c = vectors[s][j];
+                for (let i = 0; i < nd; i++) phi[i] += c * snapshots[s][i];
+            }
+            let norm = 0;
+            for (let i = 0; i < nd; i++) norm += phi[i] * phi[i];
+            norm = Math.sqrt(norm);
+            for (let i = 0; i < nd; i++) phi[i] /= norm;
+            Phi.push(phi);
+            captured += lambda;
+        }
+        return { Phi, energy: captured / total };
+    }
+
+    /**
+     * Cyclic Jacobi eigen-decomposition of a small symmetric matrix.
+     * Returns eigenvalues and eigenvectors (vectors[i][j] = component i of eigenvector j).
+     */
+    symmetricEigen(A) {
+        const n = A.length;
+        const a = A.map(row => Array.from(row));
+        const V = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+        for (let sweep = 0; sweep < 100; sweep++) {
+            let off = 0;
+            for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) off += a[i][j] * a[i][j];
+            if (off < 1e-30) break;
+            for (let p = 0; p < n; p++) {
+                for (let q = p + 1; q < n; q++) {
+                    if (Math.abs(a[p][q]) < 1e-300) continue;
+                    const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+                    const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+                    const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+                    for (let k = 0; k < n; k++) { const x = a[k][p], y = a[k][q]; a[k][p] = c * x - s * y; a[k][q] = s * x + c * y; }
+                    for (let k = 0; k < n; k++) { const x = a[p][k], y = a[q][k]; a[p][k] = c * x - s * y; a[q][k] = s * x + c * y; }
+                    for (let k = 0; k < n; k++) { const x = V[k][p], y = V[k][q]; V[k][p] = c * x - s * y; V[k][q] = s * x + c * y; }
+                }
+            }
+        }
+        return { values: a.map((row, i) => row[i]), vectors: V };
+    }
+
+    /**
+     * Lawson-Hanson non-negative least squares: min ||A w - b||  s.t.  w >= 0.
+     * A is given by columns (columns[e] = column e). Stops when ||A w - b|| <= tolRel * ||b||,
+     * which keeps the active set (the ECSW elements) small.
+     */
+    solveNNLS(columns, b, tolRel = 1e-4, maxIter = 200) {
+        const n = columns.length, m = b.length;
+        const w = new Float64Array(n);
+        const passive = new Set();
+        const dot = (x, y) => { let s = 0; for (let i = 0; i < m; i++) s += x[i] * y[i]; return s; };
+        const residual = () => {
+            const r = Float64Array.from(b);
+            for (const j of passive) for (let i = 0; i < m; i++) r[i] -= w[j] * columns[j][i];
+            return r;
+        };
+        const norm = (x) => Math.sqrt(dot(x, x));
+        const leastSquares = (idx) => {
+            const k = idx.length;
+            const A = idx.map(p => idx.map(q => dot(columns[p], columns[q])));
+            const y = idx.map(p => dot(columns[p], b));
+            for (let i = 0; i < k; i++) {
+                let piv = i;
+                for (let r = i + 1; r < k; r++) if (Math.abs(A[r][i]) > Math.abs(A[piv][i])) piv = r;
+                [A[i], A[piv]] = [A[piv], A[i]];
+                [y[i], y[piv]] = [y[piv], y[i]];
+                for (let r = i + 1; r < k; r++) {
+                    const f = A[r][i] / A[i][i];
+                    for (let c = i; c < k; c++) A[r][c] -= f * A[i][c];
+                    y[r] -= f * y[i];
+                }
+            }
+            const z = new Array(k).fill(0);
+            for (let i = k - 1; i >= 0; i--) {
+                let s = y[i];
+                for (let c = i + 1; c < k; c++) s -= A[i][c] * z[c];
+                z[i] = s / A[i][i];
+            }
+            return z;
+        };
+
+        const bNorm = norm(b) || 1;
+        for (let outer = 0; outer < maxIter; outer++) {
+            const r = residual();
+            if (norm(r) <= tolRel * bNorm) break;
+            let best = -1, bestGrad = 0;
             for (let j = 0; j < n; j++) {
-                let sum = 0;
-                for (let d = 0; d < basis[i].length; d++) {
-                    sum += basis[i][d] * basis[j][d];
-                }
-                ATA[i][j] = sum;
+                if (passive.has(j)) continue;
+                const g = dot(columns[j], r);
+                if (g > bestGrad) { bestGrad = g; best = j; }
             }
-            let sumB = 0;
-            for (let d = 0; d < basis[i].length; d++) {
-                sumB += basis[i][d] * target[d];
-            }
-            ATb[i] = sumB;
-        }
-        
-        const mat = ATA.map(r => [...r]);
-        const B = [...ATb];
-        for (let i = 0; i < n; i++) {
-            let maxEl = Math.abs(mat[i][i]), maxRow = i;
-            for (let k = i + 1; k < n; k++) {
-                if (Math.abs(mat[k][i]) > maxEl) {
-                    maxEl = Math.abs(mat[k][i]);
-                    maxRow = k;
-                }
-            }
-            [mat[maxRow], mat[i]] = [mat[i], mat[maxRow]];
-            [B[maxRow], B[i]] = [B[i], B[maxRow]];
-            for (let k = i + 1; k < n; k++) {
-                const c = -mat[k][i] / (mat[i][i] || 1e-12);
-                for (let j = i; j < n; j++) mat[k][j] += c * mat[i][j];
-                B[k] += c * B[i];
+            if (best < 0) break;
+            passive.add(best);
+
+            for (let inner = 0; inner < maxIter; inner++) {
+                const idx = [...passive];
+                const z = leastSquares(idx);
+                if (z.every(v => v > 0)) { idx.forEach((j, i) => { w[j] = z[i]; }); break; }
+                let alpha = Infinity;
+                idx.forEach((j, i) => { if (z[i] <= 0) alpha = Math.min(alpha, w[j] / (w[j] - z[i])); });
+                idx.forEach((j, i) => {
+                    w[j] += alpha * (z[i] - w[j]);
+                    if (w[j] <= 1e-14) { w[j] = 0; passive.delete(j); }
+                });
             }
         }
-        const x = new Array(n).fill(0);
-        for (let i = n - 1; i >= 0; i--) {
-            let sum = 0;
-            for (let k = i + 1; k < n; k++) sum += mat[i][k] * x[k];
-            x[i] = (B[i] - sum) / (mat[i][i] || 1e-12);
-        }
-        return x;
+        return { w, relResidual: norm(residual()) / bNorm };
     }
 
     /**
@@ -842,7 +814,7 @@ class MappingSolver {
     /**
      * Implicit Newmark-beta Transient Dynamics Step
      */
-    stepDynamics(mu, r) {
+    stepDynamics(mu, r, runNaive = true, runMapped = true) {
         this.time += this.dt;
 
         // Mass and Damping matrix
@@ -861,79 +833,85 @@ class MappingSolver {
 
         let KNaive = null;
 
-        // NAIVE FOM SOLVE (Newton-Raphson Loop)
-        const tNaiveStart = performance.now();
-        const uPredN = new Float64Array(nDofs);
-        const vPredN = new Float64Array(nDofs);
-        for (let i = 0; i < nDofs; i++) {
-            uPredN[i] = this.uNaive[i] + this.dt * this.vNaive[i] + (this.dt * this.dt) * (0.5 - beta) * this.aNaive[i];
-            vPredN[i] = this.vNaive[i] + this.dt * (1.0 - gamma) * this.aNaive[i];
-        }
-
-        let uN = new Float64Array(uPredN);
-        let vN = new Float64Array(vPredN);
-        let aN = new Float64Array(this.aNaive);
-
-        const updateNaiveState = (uCurrent) => {
+        let tNaiveAssembly = 0;
+        // Naive domain switched off in the UI: skip its solve so its state (and view) stays frozen
+        if (runNaive) {
+            // NAIVE FOM SOLVE (Newton-Raphson Loop)
+            const tNaiveStart = performance.now();
+            const uPredN = new Float64Array(nDofs);
+            const vPredN = new Float64Array(nDofs);
             for (let i = 0; i < nDofs; i++) {
-                aN[i] = (uCurrent[i] - this.uNaive[i] - this.dt * this.vNaive[i]) / (beta * this.dt * this.dt) - (this.aNaive[i] * (0.5 - beta) / beta);
-                vN[i] = vPredN[i] + gamma * this.dt * aN[i];
+                uPredN[i] = this.uNaive[i] + this.dt * this.vNaive[i] + (this.dt * this.dt) * (0.5 - beta) * this.aNaive[i];
+                vPredN[i] = this.vNaive[i] + this.dt * (1.0 - gamma) * this.aNaive[i];
             }
-        };
 
-        for (let iter = 0; iter < maxIter; iter++) {
-            updateNaiveState(uN);
-            const { K: KNaive_temp, F_int: F_intN } = this.assembleNaiveNonlinearForceAndStiffness(mu, r, uN);
-            KNaive = KNaive_temp;
-            
-            // Residual: RN = F_ext - F_intN - M * aN - C * vN
-            const RN = new Float64Array(nDofs);
-            for (let i = 0; i < nDofs; i++) {
-                let cv_i = this.alphaM * M[i] * vN[i];
-                for (let j = 0; j < nDofs; j++) {
-                    cv_i += this.betaK * KNaive[i][j] * vN[j];
+            let uN = new Float64Array(uPredN);
+            let vN = new Float64Array(vPredN);
+            let aN = new Float64Array(this.aNaive);
+
+            const updateNaiveState = (uCurrent) => {
+                for (let i = 0; i < nDofs; i++) {
+                    aN[i] = (uCurrent[i] - this.uNaive[i] - this.dt * this.vNaive[i]) / (beta * this.dt * this.dt) - (this.aNaive[i] * (0.5 - beta) / beta);
+                    vN[i] = vPredN[i] + gamma * this.dt * aN[i];
                 }
-                RN[i] = F_ext[i] - F_intN[i] - M[i] * aN[i] - cv_i;
-            }
+            };
 
-            // Zero out Dirichlet BCs in residual for norm evaluation
-            let rNorm = 0;
-            const nV = this.referencePatch.controlPoints[0].length;
-            for (let j = 0; j < nV; j++) {
-                RN[j * 2] = 0;
-                RN[j * 2 + 1] = 0;
-            }
-            for (let i = 0; i < nDofs; i++) rNorm += RN[i] * RN[i];
-            rNorm = Math.sqrt(rNorm);
+            for (let iter = 0; iter < maxIter; iter++) {
+                updateNaiveState(uN);
+                const { K: KNaive_temp, F_int: F_intN } = this.assembleNaiveNonlinearForceAndStiffness(mu, r, uN);
+                KNaive = KNaive_temp;
+                
+                // Residual: RN = F_ext - F_intN - M * aN - C * vN
+                const RN = new Float64Array(nDofs);
+                for (let i = 0; i < nDofs; i++) {
+                    let cv_i = this.alphaM * M[i] * vN[i];
+                    for (let j = 0; j < nDofs; j++) {
+                        cv_i += this.betaK * KNaive[i][j] * vN[j];
+                    }
+                    RN[i] = F_ext[i] - F_intN[i] - M[i] * aN[i] - cv_i;
+                }
 
-            if (rNorm < tol && iter > 0) break;
+                // Zero out Dirichlet BCs in residual for norm evaluation
+                let rNorm = 0;
+                const nV = this.referencePatch.controlPoints[0].length;
+                for (let j = 0; j < nV; j++) {
+                    RN[j * 2] = 0;
+                    RN[j * 2 + 1] = 0;
+                }
+                for (let i = 0; i < nDofs; i++) rNorm += RN[i] * RN[i];
+                rNorm = Math.sqrt(rNorm);
 
-            const K_effN = Array.from({ length: nDofs }, () => new Float64Array(nDofs).fill(0));
-            for (let i = 0; i < nDofs; i++) {
-                for (let j = 0; j < nDofs; j++) K_effN[i][j] = KNaive[i][j] * factorK;
-                K_effN[i][i] += M[i] * factorM;
-            }
-            this.applyClamping(K_effN, RN);
-            
-            const igaSolver = new window.IGA2DSolver(this.engine);
-            const duNaive = igaSolver.gaussianElimination(K_effN, RN);
+                if (rNorm < tol && iter > 0) break;
 
-            for (let i = 0; i < nDofs; i++) {
-                uN[i] += duNaive[i];
+                const K_effN = Array.from({ length: nDofs }, () => new Float64Array(nDofs).fill(0));
+                for (let i = 0; i < nDofs; i++) {
+                    for (let j = 0; j < nDofs; j++) K_effN[i][j] = KNaive[i][j] * factorK;
+                    K_effN[i][i] += M[i] * factorM;
+                }
+                this.applyClamping(K_effN, RN);
+                
+                const igaSolver = new window.IGA2DSolver(this.engine);
+                const duNaive = igaSolver.gaussianElimination(K_effN, RN);
+
+                for (let i = 0; i < nDofs; i++) {
+                    uN[i] += duNaive[i];
+                }
             }
+            updateNaiveState(uN);
+            this.uNaive.set(uN);
+            this.vNaive.set(vN);
+            this.aNaive.set(aN);
+
+            const tNaiveEnd = performance.now();
+            tNaiveAssembly = tNaiveEnd - tNaiveStart;
         }
-        updateNaiveState(uN);
-        this.uNaive.set(uN);
-        this.vNaive.set(vN);
-        this.aNaive.set(aN);
-
-        const tNaiveEnd = performance.now();
-        const tNaiveAssembly = tNaiveEnd - tNaiveStart;
 
         // MAPPED SOLVE
         const tMappedStart = performance.now();
         const igaSolver = new window.IGA2DSolver(this.engine);
-                if (this.mappedSolverType === 'ECSW' || this.mappedSolverType === 'Galerkin') {
+        if (!runMapped) {
+            // Mapped domain switched off in the UI: skip its solve so its state (and view) stays frozen
+        } else if (this.mappedSolverType === 'ECSW' || this.mappedSolverType === 'Galerkin') {
             // REDUCED ORDER MODEL SOLVE (ECSW or Standard Galerkin)
             const useECSWAssembly = (this.mappedSolverType === 'ECSW');
             const nModes = this.Phi.length;
@@ -1163,7 +1141,7 @@ class MappingSolver {
         tipNaive /= nV;
         tipMapped /= nV;
 
-        if (this.stepCount % 10 === 0) {
+        if (runNaive && runMapped && this.stepCount % 10 === 0) {
             // Recompute Kr and KrFull for verification display
             const KMappedECSW = this.assembleMappedStiffness(mu, r, true);
             const KMappedFull = this.assembleMappedStiffness(mu, r, false);
@@ -1199,10 +1177,10 @@ class MappingSolver {
                 console.log(`Projected Ext Force Fr_ext: [${Fr_ext[0].toFixed(4)}, ${Fr_ext[1].toFixed(4)}]`);
                 
                 // Print FOM diagonal scaling
-                console.log(`FOM Stiffness Diagonal KNaive[50][50]: ${KNaive[50][50].toFixed(4)}`);
+                if (KNaive) console.log(`FOM Stiffness Diagonal KNaive[50][50]: ${KNaive[50][50].toFixed(4)}`);
                 console.log(`FOM Mass Diagonal M[50]: ${M[50].toFixed(4)}`);
                 console.log(`factorK: ${factorK.toFixed(4)} | factorM: ${factorM.toFixed(4)}`);
-                console.log(`Stiffness Term KNaive[50][50] * factorK: ${(KNaive[50][50] * factorK).toFixed(4)}`);
+                if (KNaive) console.log(`Stiffness Term KNaive[50][50] * factorK: ${(KNaive[50][50] * factorK).toFixed(4)}`);
                 console.log(`Mass Term M[50] * factorM: ${(M[50] * factorM).toFixed(4)}`);
                 
                 // Frequency Analysis: compare natural frequencies

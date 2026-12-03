@@ -99,6 +99,20 @@ class TransientLab {
     async runSimulation() {
         if (this.isRunning) return;
         this.isRunning = true;
+        // One loop at a time: a loop paused while awaiting a frame must not resume next to a new one, and an
+        // error in a step must stop the run visibly instead of leaving the button on "Pause" with nothing running.
+        const token = this._runToken = (this._runToken || 0) + 1;
+        try { await this._runLoop(token); }
+        catch (err) {
+            console.error('[Simulation stopped] a time step failed:', err);
+            if (this._runToken === token) this.isRunning = false;
+            const b = document.getElementById('btn-run'); if (b) b.innerHTML = '<i class="fa-solid fa-play"></i> Play';
+            const l = document.getElementById('run-label'); if (l) l.innerText = 'Error (see console)';
+            const d = document.getElementById('run-dot'); if (d) d.style.background = '#ef4444';
+        }
+    }
+
+    async _runLoop(token) {
         
         if (this.currentTime === 0) {
             this.dyn.u.fill(0);
@@ -114,7 +128,7 @@ class TransientLab {
         const timeScale = parseFloat(document.getElementById('input-timescale').value) || 1.0;
         const startTime = performance.now() - (this.currentTime / timeScale) * 1000;
         
-        while (this.isRunning) {
+        while (this.isRunning && this._runToken === token) {
             const F0 = parseFloat(document.getElementById('input-f0').value);
             const forceType = document.getElementById('input-force-type').value;
             this.dyn.alpha = parseFloat(document.getElementById('input-alpha').value);

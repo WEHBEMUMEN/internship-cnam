@@ -31,6 +31,10 @@ UDEIMEngine.prototype.solveReduced = function(fomSolver, romEngine, patch, bcs, 
 
     const gRule = window.GaussQuadrature2D.getPoints(Math.max(patch.p, patch.q) + 1);
 
+    // Projected penalty stiffness (the penalty force is linear in u, so this is computed once)
+    const Kpen = Array.from({ length: nDofs }, () => new Float64Array(nDofs));
+    fomSolver.applyPenaltyConstraints(Kpen, null, new Float64Array(nDofs), patch, bcs);
+    const Kp_red = PhiT.mmul(new Matrix(Kpen.map(r => Array.from(r)))).mmul(Phi).to2DArray();
 
     for (let s = 1; s <= steps; s++) {
         const loadFraction = s / steps;
@@ -43,11 +47,10 @@ UDEIMEngine.prototype.solveReduced = function(fomSolver, romEngine, patch, bcs, 
                 for (let j = 0; j < k; j++) u_full[d] += Phi.get(d, j) * ur[j];
             }
 
-            // Recompute full tangent for accuracy (Galerkin-style) 
-            // since hyper-reduction for tangent is not yet implemented for U-DEIM
-            const Kt_full = fomSolver.calculateTangentStiffness(patch, u_full);
-            fomSolver.applyPenaltyConstraints(Kt_full, null, u_full, patch, bcs);
-            const Kt_red = PhiT.mmul(new Matrix(Kt_full.map(r => Array.from(r)))).mmul(Phi).to2DArray();
+            // Tangent consistent with the U-DEIM residual below: M · ∂f_sampled/∂u · Φ + Φᵀ K_pen Φ.
+            // The projected full tangent Φᵀ K Φ is not its derivative, so Newton converged only linearly
+            // and the page's 15 iterations stopped short of the U-DEIM solution.
+            const Kt_red = this._consistentTangent(fomSolver, patch, u_full, Phi, Kp_red, k);
 
             // 1. Evaluate only active elements
             const f_sampled = this.calculateSampledInternalForce(fomSolver, patch, u_full);
@@ -111,6 +114,35 @@ UDEIMEngine.prototype.solveReduced = function(fomSolver, romEngine, patch, bcs, 
     }
 
     return { u, residualHistory, sampledCount: this.m, totalDofs: nDofs };
+};
+
+/**
+ * Jacobian of the U-DEIM reduced internal force with respect to ur. Row ld of an active element's tangent k_e is the
+ * derivative of the sampled entry f_e[ld]; calculateElementContribution orders local DOFs as _computeLocalForce does.
+ */
+UDEIMEngine.prototype._consistentTangent = function(fomSolver, patch, u_full, Phi, Kp_red, k) {
+    const elemTangent = {};
+    for (const el of this.activeElements) {
+        const { k_e, activeDofs } = fomSolver.calculateElementContribution(patch, u_full, el.index);
+        // k_e rows times Φ restricted to the element's DOFs
+        elemTangent[el.index] = k_e.map(row => {
+            const out = new Float64Array(k);
+            for (let c = 0; c < activeDofs.length; c++) {
+                const kv = row[c];
+                if (kv !== 0) for (let j = 0; j < k; j++) out[j] += kv * Phi.get(activeDofs[c], j);
+            }
+            return out;
+        });
+    }
+    const J = Kp_red.map(row => Array.from(row));
+    for (let s = 0; s < this.m; s++) {
+        const { e, ld } = this.sampledDofs[s], rowPhi = elemTangent[e][ld];
+        for (let i = 0; i < k; i++) {
+            const mis = this.M[i][s];
+            if (mis !== 0) for (let j = 0; j < k; j++) J[i][j] += mis * rowPhi[j];
+        }
+    }
+    return J;
 };
 
 UDEIMEngine.prototype.updatePoints = function(romEngine, m, kf) {

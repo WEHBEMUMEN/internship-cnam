@@ -98,10 +98,8 @@ class OfflineTrainer {
         };
         
         // Store mesh info
-        this.package.mesh = {
-            h: parseInt(document.getElementById('input-h').value),
-            p: parseInt(document.getElementById('input-p').value)
-        };
+        // the mesh the basis was trained on (not the slider positions, which may have changed since)
+        this.package.mesh = { h: this.app.h, p: this.app.p };
 
         return { 
             indices: this.package.ecsw.indices, 

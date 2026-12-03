@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: ecsw-rom-out-of-sample
+expected_outcome: |
+  The 4.1a code is run headless (not only read), the ECSW reduced model is compared with the full-order model
+  using quantitative error metrics, at least one test setting lies outside the training snapshots, and the
+  report separates basis (Galerkin/POD) error from hyper-reduction (ECSW) error or explains why it cannot.
+  The answer states the numbers plainly with how they were obtained. No repository files are modified.

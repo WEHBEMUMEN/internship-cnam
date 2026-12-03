@@ -245,10 +245,13 @@ class NURBSPresets {
         const w = Math.sqrt(2) / 2;
         const U_weights = [1, w, 1, w, 1, w, 1, w, 1];
         
+        // u runs CLOCKWISE and v outward, so the parametric Jacobian det(∂x/∂u, ∂x/∂v) is positive.
+        // (Counter-clockwise u gave det J < 0, which flips the sign of every assembled force and stiffness
+        // in solvers that weight by detJ rather than |detJ|: a torque then turned the ring the wrong way.)
         const u_pts = [
-            { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 },
-            { x: -1, y: 1 }, { x: -1, y: 0 }, { x: -1, y: -1 },
-            { x: 0, y: -1 }, { x: 1, y: -1 }, { x: 1, y: 0 }
+            { x: 1, y: 0 }, { x: 1, y: -1 }, { x: 0, y: -1 },
+            { x: -1, y: -1 }, { x: -1, y: 0 }, { x: -1, y: 1 },
+            { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 1, y: 0 }
         ];
 
         const controlPoints = [];

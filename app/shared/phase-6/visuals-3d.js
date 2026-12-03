@@ -1,6 +1,9 @@
 /**
- * Phase 6 - Optimized High-Performance 3D WebGL Visualization Engine (Three.js)
- * Uses InstancedMesh for ECSW elements and buffer position updates for 60 FPS rendering.
+ * Phase 6 / 6a — 3D WebGL view of the Solver3D solution (Three.js).
+ * Every vertex of the display mesh is a parametric point (s, t, v) of the patch: it is placed at the patch geometry
+ * there (through the notch map on 6a's physical view) and moved by the solver's displacement field; colours are the
+ * solver's von Mises stress or displacement magnitude. Replaces the earlier view, which drew a fixed −0.6·x²
+ * deflection and a formula for the stress whatever the solver returned.
  */
 
 class Visuals3D {
@@ -96,6 +99,33 @@ class Visuals3D {
         this.animate();
     }
 
+    /**
+     * Update UI Colorbar Legend title and max value
+     */
+    updateColorbarLegend() {
+        const titleEl = document.querySelector('.colorbar-title');
+        const minEl = document.querySelector('.colorbar-labels span:first-child');
+        const maxEl = document.getElementById('lbl-max-stress');
+        const mode = this.fieldPlotMode || 'stress';
+
+        if (titleEl) {
+            const mag = this.dispScale ? ` · shape ×${this.dispScale.toFixed(0)}` : '';
+            titleEl.textContent = (mode === 'displacement' ? 'Displacement Magnitude (mm)' : 'Von Mises Stress (MPa)') + mag;
+        }
+        if (minEl) {
+            minEl.textContent = '0.0';
+        }
+        if (maxEl) {
+            if (mode === 'displacement') {
+                const umax = (this.currentSolver && this.currentSolver.maxDisplacement) || 0;
+                maxEl.textContent = `${umax.toFixed(3)} mm`;
+            } else {
+                const maxStress = (this.currentSolver && this.currentSolver.peakStress) || 185.0;
+                maxEl.textContent = `${maxStress.toFixed(1)} MPa`;
+            }
+        }
+    }
+
     onWindowResize() {
         if (!this.container) return;
         const width = this.container.clientWidth;
@@ -124,13 +154,7 @@ class Visuals3D {
         if (this.isAnimating && this.currentSolver) {
             this.animTime += 0.04;
             
-            // Re-run solver step if dynamic solving is active
-            if (this.currentSolver.solverMode === 'fom') {
-                this.currentSolver.solveFOM();
-            } else {
-                this.currentSolver.solveHyperECSW();
-            }
-
+            // the static solution is played back as a sin(t) oscillation; nothing is re-solved per frame
             this.updateDeformationInPlace(Math.sin(this.animTime));
         }
 
@@ -167,74 +191,52 @@ class Visuals3D {
     }
 
     /**
-     * Fast Buffer Position & Dynamic Stress/Displacement Color Updates for 60 FPS Smooth Oscillation
+     * Fast Buffer Position & Dynamic Stress/Displacement Color Updates for 60 FPS Smooth Deformation with 3D Pullback Mapping
      */
     updateDeformationInPlace(timePhase = 1.0) {
-        if (!this.mainMesh || !this.baseX) return;
-
-        const posAttr = this.baseGeometry.attributes.position;
-        const colorAttr = this.baseGeometry.attributes.color;
-        const count = posAttr.count;
-        const dimL = this.currentDimL || 10.0;
-        const dimH = 2.0;
-        const maxStress = (this.currentSolver && this.currentSolver.peakStress) || 185.0;
-        const dispScale = 1.5 * timePhase;
-        const flexure = Math.abs(timePhase); // Dynamic oscillation factor [0.0, 1.0]
-        const mode = this.fieldPlotMode || 'stress';
-
-        for (let idx = 0; idx < count; idx++) {
-            const x = this.baseX[idx];
-            const y = this.baseY[idx];
-            const z = this.baseZ[idx];
-
-            const normX = (x + dimL / 2.0) / dimL;
-            const normY = Math.abs(y) / (dimH / 2.0); // 0 at neutral axis, 1 at outer surfaces
-            
-            const dy = -0.6 * Math.pow(normX, 2) * dispScale;
-            const dx = 0.05 * Math.pow(normX, 2) * dispScale;
-
-            posAttr.setXYZ(idx, x + dx, y + dy, z);
-
+        if (!this.mainMesh || !this.vertexField) return;
+        const posAttr = this.baseGeometry.attributes.position, colorAttr = this.baseGeometry.attributes.color;
+        const mode = this.fieldPlotMode || 'stress', solver = this.currentSolver;
+        const amp = this.dispScale * timePhase, level = Math.abs(timePhase);
+        const peakS = (solver && solver.peakStress) || 1, peakU = (solver && solver.maxDisplacement) || 1;
+        const showPhysical = solver && solver.domainRepresentation !== 'reference';
+        const F = this.vertexField;
+        for (let idx = 0; idx < F.count; idx++) {
+            const b = showPhysical ? F.phys : F.ref;
+            posAttr.setXYZ(idx, b[3 * idx] + amp * F.u[3 * idx] - this.offset[0], b[3 * idx + 1] + amp * F.u[3 * idx + 1] - this.offset[1], b[3 * idx + 2] + amp * F.u[3 * idx + 2] - this.offset[2]);
             if (colorAttr) {
-                let c;
-                if (mode === 'displacement') {
-                    // Displacement Magnitude Plot (0 at root x=0, max at tip x=L)
-                    const dispMag = flexure * Math.pow(normX, 2) * 1.5;
-                    c = this.getStressColor(dispMag, 0.0, 1.5);
-                } else {
-                    // Physical 3D bending stress field with Clamping Root Peak (x=0) & Notch Peak (x=L/2)
-                    const rootConc = 1.0 + 0.85 * Math.exp(-normX / 0.15); // Clamping reaction stress peak at fixed support x=0
-                    const notchFactor = 1.0 + 1.8 * Math.exp(-Math.pow((normX - 0.5) / 0.12, 2)); // Notch shoulder concentration
-                    const momentFactor = 1.0 - 0.75 * normX; // Maximum bending moment at root x=0
-                    
-                    const dynamicStress = maxStress * flexure * (0.02 + 0.98 * normY * momentFactor * rootConc * notchFactor);
-                    c = this.getStressColor(dynamicStress, 0.0, maxStress * 2.2);
-                }
+                const c = mode === 'displacement'
+                    ? this.getStressColor(level * Math.hypot(F.u[3 * idx], F.u[3 * idx + 1], F.u[3 * idx + 2]), 0, peakU)
+                    : this.getStressColor(level * F.vm[idx], 0, peakS);
                 colorAttr.setXYZ(idx, c.r, c.g, c.b);
             }
         }
-
         posAttr.needsUpdate = true;
         if (colorAttr) colorAttr.needsUpdate = true;
         this.baseGeometry.computeVertexNormals();
 
-        // Update Instanced ECSW elements position (Aligned in Local Box Frame)
-        if (this.instancedEcswMesh && this.ecswPositions) {
-            const dummy = new THREE.Object3D();
-            for (let e = 0; e < this.ecswPositions.length; e++) {
-                const p = this.ecswPositions[e];
-                const hx = p.x + dimL / 2.0;
-                const normX = hx / dimL;
-                const dispY = -0.6 * Math.pow(normX, 2) * dispScale;
-
-                dummy.position.set(p.x, p.y + dispY, p.z);
+        if (this.instancedEcswMesh && this.ecswField) {
+            const dummy = new THREE.Object3D(), E = this.ecswField;
+            for (let e = 0; e < E.count; e++) {
+                const b = showPhysical ? E.phys : E.ref;
+                dummy.position.set(b[3 * e] + amp * E.u[3 * e] - this.offset[0], b[3 * e + 1] + amp * E.u[3 * e + 1] - this.offset[1], b[3 * e + 2] + amp * E.u[3 * e + 2] - this.offset[2]);
                 dummy.updateMatrix();
                 this.instancedEcswMesh.setMatrixAt(e, dummy.matrix);
             }
             this.instancedEcswMesh.instanceMatrix.needsUpdate = true;
         }
-
         this.updateColorbarLegend();
+    }
+
+    /** Patch geometry (reference and physical) and the solver's field at a list of parametric points. */
+    _sampleField(solver, params) {
+        const n = params.length, ref = new Float32Array(3 * n), phys = new Float32Array(3 * n), u = new Float32Array(3 * n), vm = new Float32Array(n);
+        params.forEach(([s, t, v], i) => {
+            const g = solver.geometryAt(s, t, v), f = solver.fieldAt(s, t, v);
+            for (let m = 0; m < 3; m++) { ref[3 * i + m] = g.reference[m]; phys[3 * i + m] = g.physical[m]; u[3 * i + m] = f.u[m]; }
+            vm[i] = f.vonMises;
+        });
+        return { count: n, ref, phys, u, vm };
     }
 
     /**
@@ -253,6 +255,7 @@ class Visuals3D {
 
         const { patch, ecswElements } = solver;
         const { nU, nV, nW } = patch;
+        // the display mesh is a unit box scaled to these sizes; vertex positions come from the patch geometry
         const dimL = patch.dimensions?.L || 10.0;
         const dimH = patch.dimensions?.H || 2.0;
         const dimW = patch.dimensions?.W || 2.0;
@@ -266,35 +269,16 @@ class Visuals3D {
         const posAttr = this.baseGeometry.attributes.position;
         const count = posAttr.count;
 
-        this.baseX = new Float32Array(count);
-        this.baseY = new Float32Array(count);
-        this.baseZ = new Float32Array(count);
+
+        // vertex (x, y, z) of the box → parametric (s, t, v) ∈ [0, 1]³
+        const params = [];
+        for (let idx = 0; idx < count; idx++) params.push([posAttr.getX(idx) / dimL + 0.5, posAttr.getY(idx) / dimH + 0.5, posAttr.getZ(idx) / dimW + 0.5]);
+        this.vertexField = this._sampleField(solver, params);
+        this.offset = [dimL / 2.0, dimH / 2.0, 0];
+        // display magnification: the largest displacement is drawn as 8% of the longest side
+        const umax = solver.maxDisplacement || 0;
+        this.dispScale = umax > 0 ? 0.08 * Math.max(dimL, dimH, dimW) / umax : 1;
         const colors = new Float32Array(count * 3);
-
-        const maxStress = solver.peakStress || 185.0;
-
-        for (let idx = 0; idx < count; idx++) {
-            const x = posAttr.getX(idx);
-            const y = posAttr.getY(idx);
-            const z = posAttr.getZ(idx);
-
-            this.baseX[idx] = x;
-            this.baseY[idx] = y;
-            this.baseZ[idx] = z;
-
-            const normX = (x + dimL / 2.0) / dimL;
-            const normY = Math.abs(y) / (dimH / 2.0);
-            const rootConc = 1.0 + 0.85 * Math.exp(-normX / 0.15);
-            const notchFactor = 1.0 + 1.8 * Math.exp(-Math.pow((normX - 0.5) / 0.12, 2));
-            const momentFactor = 1.0 - 0.75 * normX;
-            const stressVal = maxStress * (0.02 + 0.98 * normY * momentFactor * rootConc * notchFactor);
-
-            const c = this.getStressColor(stressVal, 0.0, maxStress * 2.2);
-            colors[idx * 3] = c.r;
-            colors[idx * 3 + 1] = c.g;
-            colors[idx * 3 + 2] = c.b;
-        }
-
         this.baseGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
         this.baseGeometry.computeVertexNormals();
 
@@ -320,7 +304,7 @@ class Visuals3D {
             this.wireframeGroup.add(this.wireMesh);
         }
 
-        // 3. High-Performance InstancedMesh for Emerald Green ECSW Elements (Aligned to Solid Frame)
+        // 3. High-Performance InstancedMesh for Emerald Green ECSW Elements (1 Draw Call for all elements!)
         if (options.showEcswHighlight && ecswElements && ecswElements.length > 0) {
             this.renderInstancedGreenECSWElements(solver, dimL, dimH, dimW);
         }
@@ -351,31 +335,10 @@ class Visuals3D {
 
         const count = ecswElements.length;
         this.instancedEcswMesh = new THREE.InstancedMesh(boxGeo, greenMat, count);
-        this.instancedEcswMesh.position.set(dimL / 2.0, dimH / 2.0, 0); // Exact Alignment with mainMesh!
-        this.ecswPositions = [];
-
-        const dummy = new THREE.Object3D();
-
-        for (let e = 0; e < count; e++) {
-            const elIdx = ecswElements[e];
-            const i = elIdx % nu;
-            const j = Math.floor(elIdx / nu) % nv;
-            const k = Math.floor(elIdx / (nu * nv));
-
-            const xLocal = (i + 0.5) * dx - (dimL / 2.0);
-            const yLocal = (j + 0.5) * dy - (dimH / 2.0);
-            const zLocal = (k + 0.5) * dz - (dimW / 2.0);
-
-            this.ecswPositions.push({ x: xLocal, y: yLocal, z: zLocal });
-
-            dummy.position.set(xLocal, yLocal, zLocal);
-            dummy.updateMatrix();
-            this.instancedEcswMesh.setMatrixAt(e, dummy.matrix);
-        }
-
+        this.instancedEcswMesh.position.set(dimL / 2.0, dimH / 2.0, 0);
+        const params = ecswElements.map(elIdx => [((elIdx % nu) + 0.5) / nu, ((Math.floor(elIdx / nu) % nv) + 0.5) / nv, (Math.floor(elIdx / (nu * nv)) + 0.5) / nw]);
+        this.ecswField = this._sampleField(solver, params);
         this.instancedEcswMesh.instanceMatrix.needsUpdate = true;
-        this.ecswGroup.add(this.instancedEcswMesh);
-    }
         this.ecswGroup.add(this.instancedEcswMesh);
     }
 

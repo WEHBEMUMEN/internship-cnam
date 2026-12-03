@@ -199,10 +199,9 @@ class UIManager3D {
         document.getElementById('metric-ecsw-elements').textContent = `${results.activeEcswElements} / ${results.nElements} (${((results.activeEcswElements / results.nElements) * 100).toFixed(1)}%)`;
         document.getElementById('metric-solve-time').textContent = `${results.solveTimeMs.toFixed(1)} ms`;
         
-        const speedupVal = (this.solver.solverMode === 'fom') 
-            ? 1.0 
-            : (results.nElements / Math.max(1, results.activeEcswElements));
-            
+        // measured: full-model solve time (from training) over this solve's time
+        const speedupVal = results.speedup;
+
         document.getElementById('metric-speedup').textContent = `${speedupVal.toFixed(1)}x`;
 
         this.updateRender();

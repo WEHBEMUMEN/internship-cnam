@@ -89,4 +89,4 @@ Open `http://localhost:8000` in your web browser.
 ---
 
 ## 📄 License & Attribution
-© 2026 Mumen Wehbe & EPN04, Cnam (Paris). All rights reserved.
+© 2026 Mumen Wehbe. Developed during a Master internship at EPN04, Cnam (Paris), supervised by Christophe Hoareau.

@@ -2,8 +2,8 @@
  * Phase 6 - Automated 3D IGA Real-time Animation FPS Benchmark Suite (FOM vs ECSW)
  */
 
-const { GeometryFactory3D } = require('./geometry-factory-3d.js');
-const { Solver3D } = require('./solver-3d.js');
+const { GeometryFactory3D } = require('../../../../shared/phase-6/geometry-factory-3d.js');
+const { Solver3D } = require('../../../../shared/phase-6/solver-3d.js');
 
 function runFPSBenchmarkSuite() {
     console.log('========================================================================================');

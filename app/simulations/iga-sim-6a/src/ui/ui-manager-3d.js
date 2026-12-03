@@ -52,7 +52,11 @@ class UIManager3D {
 
         console.log(`[Phase 6a UI] Patch created with ${this.patch.controlPoints.length * this.patch.controlPoints[0].length * this.patch.controlPoints[0][0].length} control points.`);
 
-        this.solver = new window.Solver3D(this.patch);
+        this.solver = new window.Solver3D(this.patch, { notch: true });
+        // start from the notch the sliders show
+        const mu0 = parseFloat(document.getElementById('slider-mu')?.value), r0 = parseFloat(document.getElementById('slider-r')?.value);
+        if (Number.isFinite(mu0)) this.solver.mu = mu0;
+        if (Number.isFinite(r0)) this.solver.r = r0;
     }
 
     bindEvents() {
@@ -70,9 +74,9 @@ class UIManager3D {
             const val = e.target.value;
             console.log(`[Phase 6a UI Event] Refinement preset selected: ${val}`);
 
-            let nu = 10, nv = 5, nw = 5;
+            let nu = 20, nv = 5, nw = 5;
             if (val === 'coarse') { nu = 6; nv = 3; nw = 3; }
-            else if (val === 'medium') { nu = 10; nv = 5; nw = 5; }
+            else if (val === 'medium') { nu = 20; nv = 5; nw = 5; }   // 20 along the length: the notch is ~0.4 wide, 10 elements lock
             else if (val === 'fine') { nu = 16; nv = 8; nw = 8; }
             else if (val === 'ultra') { nu = 20; nv = 10; nw = 10; }
 
@@ -234,10 +238,9 @@ class UIManager3D {
         document.getElementById('metric-ecsw-elements').textContent = `${results.activeEcswElements} / ${results.nElements} (${((results.activeEcswElements / results.nElements) * 100).toFixed(1)}%)`;
         document.getElementById('metric-solve-time').textContent = `${results.solveTimeMs.toFixed(1)} ms`;
         
-        const speedupVal = (this.solver.solverMode === 'fom') 
-            ? 1.0 
-            : (results.nElements / Math.max(1, results.activeEcswElements));
-            
+        // measured: full-model solve time (from training) over this solve's time
+        const speedupVal = results.speedup;
+
         document.getElementById('metric-speedup').textContent = `${speedupVal.toFixed(1)}x`;
 
         this.updateRender();

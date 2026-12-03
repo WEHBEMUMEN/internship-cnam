@@ -51,6 +51,13 @@ class OfflineLab {
         const preset = window.NURBSPresets.generateCantilever();
         this.engine = new window.NURBS2D();
         this.patch = preset;
+        // Start from the mesh the h/p sliders show. Before, the sliders' values were applied only when moved, so the
+        // default run trained on the unrefined p = 1 element while the exported package said {h, p} of the sliders,
+        // and 4.1b rebuilt a different mesh from the one the basis was trained on.
+        const hIn = document.getElementById('input-h'), pIn = document.getElementById('input-p');
+        if (hIn) this.h = parseInt(hIn.value);
+        if (pIn) this.p = parseInt(pIn.value);
+        window.RefineUtils.apply(this.engine, this.patch, { h: this.h, p: this.p || this.patch.p });
         this.fom = new window.IGANonlinearSolver(this.engine);
         this.dyn = new DynamicsSolver(this.patch, this.fom);
         this.dyn.assembleMass();

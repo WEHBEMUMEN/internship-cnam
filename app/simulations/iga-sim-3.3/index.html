@@ -16,7 +16,7 @@
     
     <!-- Shared NURBS Core (Loaded as Globals) -->
     <script src="../../shared/iga/nurbs-2d.js?v=3"></script>
-    <script src="../../shared/iga/nurbs-presets.js?v=3"></script>
+    <script src="../../shared/iga/nurbs-presets.js?v=4"></script>
     <script src="../../shared/iga/refine-utils.js?v=3"></script>
     <script src="../../shared/iga/iga-solver-2d.js?v=3"></script>
     <!-- Phase 3 Core (Global Scripts) -->
@@ -188,9 +188,9 @@
             <span class="section-label">Nonlinear Loading</span>
             <div class="label-row" id="load-label-row">
                 <span class="lbl" id="load-label-text">Twist Angle θ (deg)</span>
-                <span class="val" id="load-val">45</span>
+                <span class="val" id="load-val">1</span>
             </div>
-            <input type="range" id="input-load" min="0" max="180" value="45">
+            <input type="range" id="input-load" min="0" max="10" step="0.1" value="1">
         </div>
         
         <!-- Solver Config -->
@@ -249,20 +249,36 @@
                 </div>
             </div>
             <div class="stat-card">
-                <span class="lbl">Max Reaction</span>
+                <span class="lbl">Reaction Torque</span>
                 <div style="display:flex;align-items:baseline;gap:4px;">
-                    <span class="stat-num" id="reaction-val" style="color:#10b981;">—</span>
-                    <span style="font-size:.65rem;color:#475569;">kN</span>
+                    <span class="stat-num" id="reaction-val" style="color:#10b981;font-size:1.05rem;">—</span>
+                    <span style="font-size:.65rem;color:#475569;">N·mm</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <span class="lbl">Outer Edge Rotation</span>
+                <div style="display:flex;align-items:baseline;gap:4px;">
+                    <span class="stat-num" id="rotation-val">—</span>
+                    <span style="font-size:.65rem;color:#475569;">deg</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <span class="lbl">Max Strain (Green–Lagrange)</span>
+                <div style="display:flex;align-items:baseline;gap:4px;">
+                    <span class="stat-num" id="strain-val">—</span>
+                    <span style="font-size:.65rem;color:#475569;">%</span>
                 </div>
             </div>
         </div>
+        <div id="strain-note" style="font-size:.62rem;margin:-6px 0 12px;color:#64748b;"></div>
 
         <div class="spark-label">Newton-Raphson Convergence</div>
         <canvas id="sparkline-canvas" width="320" height="100"></canvas>
     </div>
 
     <script src="../../shared/performance.js"></script>
-    <script type="module" src="src/main.js?v=3"></script>
+    <script src="src/annulus-physics.js?v=1"></script>
+    <script type="module" src="src/main.js?v=5"></script>
 
 </body>
 </html>

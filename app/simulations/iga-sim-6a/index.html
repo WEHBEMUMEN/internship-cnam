@@ -450,7 +450,7 @@
             <select id="select-refinement-preset">
                 <option value="custom">Custom Sliders</option>
                 <option value="coarse">Level 1: Coarse (6x3x3 = 54 elements)</option>
-                <option value="medium" selected>Level 2: Medium (10x5x5 = 250 elements)</option>
+                <option value="medium" selected>Level 2: Medium (20x5x5 = 500 elements, resolves the notch)</option>
                 <option value="fine">Level 3: Fine (16x8x8 = 1,024 elements)</option>
                 <option value="ultra">Level 4: Ultra (20x10x10 = 2,000 elements)</option>
             </select>
@@ -459,9 +459,9 @@
         <div class="control-item">
             <div class="label-row">
                 <label for="slider-nu">Subdivisions N_u (Length)</label>
-                <span id="val-nu" class="value-display">10</span>
+                <span id="val-nu" class="value-display">20</span>
             </div>
-            <input type="range" id="slider-nu" min="4" max="24" value="10">
+            <input type="range" id="slider-nu" min="4" max="24" value="20">
         </div>
 
         <div class="control-item">
@@ -639,9 +639,9 @@
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 
     <!-- Phase 6a 3D Core Engine & UI -->
-    <script src="src/core/geometry-factory-3d.js"></script>
-    <script src="src/core/solver-3d.js"></script>
-    <script src="src/ui/visuals-3d.js"></script>
+    <script src="../../shared/phase-6/geometry-factory-3d.js"></script>
+    <script src="../../shared/phase-6/solver-3d.js"></script>
+    <script src="../../shared/phase-6/visuals-3d.js"></script>
     <script src="src/ui/ui-manager-3d.js"></script>
 </body>
 </html>

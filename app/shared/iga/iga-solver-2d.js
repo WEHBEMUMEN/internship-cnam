@@ -43,10 +43,18 @@ class IGA2DSolver {
     }
 
     /**
-     * Assemble Linear Stiffness Matrix (K)
-     * K = sum( Ke )
+     * Assemble Linear Stiffness Matrix (K) for the given E and ν (default: the solver's own).
+     * Callers such as the 2D.2 affine split pass (E, ν) explicitly; before these were accepted they were silently
+     * ignored and every matrix came out at the solver's defaults.
      */
-    assembleStiffness(patch) {
+    assembleStiffness(patch, E = this.E, nu = this.nu) {
+        const E0 = this.E, nu0 = this.nu;
+        this.E = E; this.nu = nu;
+        try { return this._assembleStiffness(patch); }
+        finally { this.E = E0; this.nu = nu0; }
+    }
+
+    _assembleStiffness(patch) {
         const { p, q, U, V, weights, controlPoints } = patch;
         const nBasisU = controlPoints.length;
         const nBasisV = controlPoints[0].length;

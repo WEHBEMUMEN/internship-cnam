@@ -3,8 +3,8 @@
  * Compares Assembly & Solve Times, Active Element Ratios, and Speedups across refinement levels.
  */
 
-const { GeometryFactory3D } = require('./geometry-factory-3d.js');
-const { Solver3D } = require('./solver-3d.js');
+const { GeometryFactory3D } = require('../../../../shared/phase-6/geometry-factory-3d.js');
+const { Solver3D } = require('../../../../shared/phase-6/solver-3d.js');
 
 function run3DBenchmarkSuite() {
     console.log('========================================================================================');

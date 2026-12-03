@@ -43,6 +43,12 @@ class IGANonlinearSolver {
         ];
     }
 
+    // Constitutive matrix for the solver's analysis type. Element-level routines (ECSW, DEIM, stress recovery)
+    // must use this, not getPlaneStressD(), or their forces disagree with the assembled global force.
+    getD() {
+        return this.analysisType === 'plane-strain' ? this.getPlaneStrainD() : this.getPlaneStressD();
+    }
+
     getPlaneStressD() {
         const factor = this.E / (1 - this.nu * this.nu);
         return [
@@ -88,7 +94,10 @@ class IGANonlinearSolver {
                 activeIndices.push(idx);
             }
         }
-        return { grads, detJ: detJ_2D, activeIndices };
+        // detJ is used by every caller as the integration weight, so return |det J|: a patch parametrised clockwise
+        // (det J < 0, e.g. the plate-with-hole preset) otherwise flips the sign of K and f_int, and the solution.
+        // The gradients above use the signed value, which is correct for J⁻¹.
+        return { grads, detJ: Math.abs(detJ_2D), activeIndices };
     }
 
     calculateInternalForce(patch, u_disp) {
@@ -133,7 +142,7 @@ class IGANonlinearSolver {
                         const Eyy = dvdy + 0.5 * (dudy*dudy + dvdy*dvdy);
                         const Exy2 = (dudy + dvdx) + (dudx*dudy + dvdx*dvdy); // 2Exy
                         
-                        const D = this.analysisType === 'plane-strain' ? this.getPlaneStrainD() : this.getPlaneStressD();
+                        const D = this.getD();
                         const Sxx = D[0][0]*Exx + D[0][1]*Eyy;
                         const Syy = D[1][0]*Exx + D[1][1]*Eyy;
                         const Sxy = D[2][2]*Exy2;
@@ -142,7 +151,7 @@ class IGANonlinearSolver {
 
                         if (this._debugMath) {
                             console.log(`[MathAudit] detJ: ${detJ.toExponential(3)}, wu*wv: ${(wu*wv).toExponential(3)}`);
-                            const D = this.analysisType === 'plane-strain' ? this.getPlaneStrainD() : this.getPlaneStressD();
+                            const D = this.getD();
                             console.log(`[MathAudit] D[0][0]: ${D[0][0].toExponential(3)}`);
                             this._debugMath = false; // Only once
                         }
@@ -206,7 +215,7 @@ class IGANonlinearSolver {
                             dvdy += B_param[k][1] * u_disp[k * 2 + 1];
                         }
 
-                        const D = this.analysisType === 'plane-strain' ? this.getPlaneStrainD() : this.getPlaneStressD();
+                        const D = this.getD();
                         const factor = detJ * wu * wv * this.thickness;
                         
                         // Assemble Linear & Material Nonlinear
@@ -304,7 +313,7 @@ class IGANonlinearSolver {
             globalDofMap[i*2+1] = activeIndices[i] * 2 + 1;
         }
 
-        const D = this.getPlaneStressD();
+        const D = this.getD();
 
         for (let gu = 0; gu < gRule.points.length; gu++) {
             const u = ((uMax - uMin) * gRule.points[gu] + (uMax + uMin)) / 2;
@@ -494,7 +503,7 @@ class IGANonlinearSolver {
         }
 
         // Stress Calculation
-        const D = this.getPlaneStressD();
+        const D = this.getD();
         const Sxx = D[0][0]*Exx + D[0][1]*Eyy;
         const Syy = D[1][0]*Exx + D[1][1]*Eyy;
         const Sxy = D[2][2]*Exy2;
